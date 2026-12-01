@@ -47,11 +47,26 @@ use prism_typed_tree::{CaptureMode, ExpressionId, OwnershipReason, OwnershipReas
 /// The suffix of the property that holds a captured local.
 const CAPTURE_SUFFIX: &str = "@capture";
 
+/// The suffix of the hidden `val` property holding a captured delegated local's delegate.
+const DELEGATE_CAPTURE_SUFFIX: &str = "#delegate@capture";
+
 /// The prefix of the property that holds a captured enclosing receiver.
 const OUTER_PREFIX: &str = "this@outer";
 
 /// The property that holds the function value of `Name(f)`.
 const FUNCTION_CAPTURE: &str = "function@capture";
+
+/// How one constructor argument of an object class is supplied at construction time.
+#[derive(Debug, Clone)]
+enum CaptureSource {
+    /// Read an ordinary local, receiver, or enclosing capture field by name.
+    Name(String),
+    /// Read the hidden delegate local (`$delegate_<name>`) of an enclosing delegated local,
+    /// without invoking `getValue` at object construction time (`property-delegation` D3).
+    DelegatedLocal(String),
+    /// The converted function value of `Name(f)`.
+    Function,
+}
 
 /// A class an object expression or a SAM conversion declared.
 #[derive(Debug, Clone)]
@@ -59,18 +74,33 @@ pub(super) struct ObjectClass {
     pub(super) id: NominalId,
     /// The declaration, accessors given, checked after the file's bodies.
     pub(super) declaration: ClassDecl,
-    /// What each constructor parameter is given, in order: the name of a local or a receiver
-    /// of the enclosing scope, or `None` for the function value of `Name(f)`.
-    sources: Vec<Option<String>>,
+    /// What each constructor parameter is given, in order.
+    sources: Vec<CaptureSource>,
     /// The type arguments it is constructed with: the enclosing generic function's type
     /// parameters that became its own (D12 of `generic-classes`), by name.
     type_arguments: Vec<prism_ast::Type>,
 }
 
+/// Metadata for a captured delegated local whose hidden delegate is stored in a `val` property
+/// on the object class (`<name>#delegate@capture`) and accessed through a synthetic private
+/// delegated property (`<name>@capture`).
+#[derive(Debug, Clone)]
+struct CapturedDelegated {
+    alias_property: String,
+    info: super::delegation::DelegatedPropertyInfo,
+}
+
 /// A capture, as the walk finds it.
 struct Capture {
-    /// The local's name, or the receiver's binding (`this`, `this#1`).
+    /// The local's name, or the receiver's binding (`this`, `this#1`), or the enclosing delegate
+    /// capture field for a nested object expression.
     source: String,
+    /// Whether `source` names a delegated local in the enclosing function/lambda (whose hidden
+    /// delegate local must be passed directly at construction).
+    source_is_delegated_local: bool,
+    /// Whether this capture stands for an eager read of a delegated local in supertype
+    /// constructor arguments (distinct from a delegate capture in member bodies).
+    supertype_delegated: bool,
     property: String,
     ty: Type,
     is_var: bool,
@@ -79,6 +109,9 @@ struct Capture {
     /// Whether a member or an initializer reads it, which makes it a property; otherwise only
     /// the supertype's arguments do.
     stored: bool,
+    /// Set when capturing the hidden delegate of a delegated local (or an enclosing object's
+    /// captured delegated local) for member bodies.
+    delegated: Option<CapturedDelegated>,
     span: Span,
 }
 
@@ -216,6 +249,9 @@ impl FreeNames<'_> {
                 ClassMember::Property(property) => {
                     if let Some(initializer) = &mut property.initializer {
                         self.expression(initializer);
+                    }
+                    if let Some(delegate) = &mut property.delegate {
+                        self.expression(&mut delegate.expr);
                     }
                     if let Some(getter) = &mut property.getter {
                         self.scoped(|walk| {
@@ -647,21 +683,110 @@ impl TypeChecker {
         {
             let checker: &TypeChecker = self;
             let mut visit = |name: &mut String, span: Span, in_supertype_arguments: bool| {
-                if let Some(capture) = captures
-                    .iter_mut()
-                    .find(|capture| capture.receiver.is_none() && capture.source == *name)
-                {
+                if let Some(capture) = captures.iter_mut().find(|capture| {
+                    if capture.receiver.is_some() {
+                        return false;
+                    }
+                    if let Some(d) = &capture.delegated {
+                        !in_supertype_arguments
+                            && (capture.source == *name || d.alias_property == *name)
+                    } else if capture.supertype_delegated {
+                        in_supertype_arguments && capture.source == *name
+                    } else {
+                        capture.source == *name
+                    }
+                }) {
                     capture.stored |= !in_supertype_arguments;
-                    *name = capture.property.clone();
+                    if let Some(d) = &capture.delegated {
+                        *name = d.alias_property.clone();
+                    } else {
+                        *name = capture.property.clone();
+                    }
                     return None;
                 }
                 // A local, which Kotlin resolves before any member of a receiver.
                 if checker.env.resolves_to_local(name) && name != THIS {
-                    let Some(SymbolKind::Variable { ty, mutability, .. }) =
-                        checker.env.lookup(name).map(|symbol| &symbol.kind)
+                    let Some(SymbolKind::Variable {
+                        ty,
+                        mutability,
+                        delegated,
+                        ..
+                    }) = checker.env.lookup(name).map(|symbol| &symbol.kind)
                     else {
                         return None;
                     };
+                    if let Some(delegated_index) = *delegated {
+                        if let Some(dl) = checker
+                            .builder
+                            .delegated_locals
+                            .get(delegated_index as usize)
+                            .cloned()
+                        {
+                            if in_supertype_arguments {
+                                // Supertype arguments run once at object creation time, so read
+                                // the delegated property's value as a non-stored `val` parameter.
+                                let property = format!("{}@super", name);
+                                let ty = match ty {
+                                    Type::Reference { inner, .. } if inner.is_object_type() => {
+                                        (**inner).clone()
+                                    }
+                                    other => other.clone(),
+                                };
+                                captures.push(Capture {
+                                    source: name.clone(),
+                                    source_is_delegated_local: false,
+                                    supertype_delegated: true,
+                                    property: property.clone(),
+                                    ty,
+                                    is_var: false,
+                                    receiver: None,
+                                    stored: false,
+                                    delegated: None,
+                                    span,
+                                });
+                                *name = property;
+                                return None;
+                            }
+                            // Capture the hidden delegate by value/share (not the property's
+                            // current value and never `E4028`), matching plain lambdas (D3).
+                            let delegate_prop = format!("{}{}", name, DELEGATE_CAPTURE_SUFFIX);
+                            let alias_prop = format!("{}{}", name, CAPTURE_SUFFIX);
+                            let delegate_ty = match &dl.delegate_ty {
+                                Type::Reference { inner, .. } if inner.is_object_type() => {
+                                    (**inner).clone()
+                                }
+                                other => other.clone(),
+                            };
+                            let info = super::delegation::DelegatedPropertyInfo {
+                                property_id: dl.property_id,
+                                kproperty_name: dl.name.clone(),
+                                field_name: delegate_prop.clone(),
+                                local_this_ref: true,
+                                delegate_ty: delegate_ty.clone(),
+                                property_ty: dl.property_ty.clone(),
+                                is_var: dl.is_var,
+                                getter: dl.getter.clone(),
+                                setter: dl.setter.clone(),
+                            };
+                            captures.push(Capture {
+                                source: name.clone(),
+                                source_is_delegated_local: true,
+                                supertype_delegated: false,
+                                property: delegate_prop,
+                                ty: delegate_ty,
+                                is_var: false,
+                                receiver: None,
+                                stored: true,
+                                delegated: Some(CapturedDelegated {
+                                    alias_property: alias_prop.clone(),
+                                    info,
+                                }),
+                                span,
+                            });
+                            *name = alias_prop;
+                            return None;
+                        }
+                    }
                     let property = format!("{}{}", name, CAPTURE_SUFFIX);
                     // A local that borrows an object (a parameter `&Counter`, what
                     // `remember` gives in a composable) is the object, which the object
@@ -674,11 +799,14 @@ impl TypeChecker {
                     };
                     captures.push(Capture {
                         source: name.clone(),
+                        source_is_delegated_local: false,
+                        supertype_delegated: false,
                         property: property.clone(),
                         ty,
                         is_var: *mutability == Mutability::Var,
                         receiver: None,
                         stored: !in_supertype_arguments,
+                        delegated: None,
                         span,
                     });
                     *name = property;
@@ -701,15 +829,54 @@ impl TypeChecker {
                 // would make a cycle of an object stored in the object it is nested in
                 // (`val inner = object : Shape { ... }` in an object's body).
                 if name.ends_with(CAPTURE_SUFFIX) {
+                    if let Some(enclosing_info) = checker.enclosing_delegated_capture(name) {
+                        if in_supertype_arguments {
+                            let property = format!("{}@super", name);
+                            captures.push(Capture {
+                                source: name.clone(),
+                                source_is_delegated_local: false,
+                                supertype_delegated: true,
+                                property: property.clone(),
+                                ty: enclosing_info.property_ty.clone(),
+                                is_var: false,
+                                receiver: None,
+                                stored: false,
+                                delegated: None,
+                                span,
+                            });
+                            *name = property;
+                            return None;
+                        }
+                        let delegate_prop = enclosing_info.field_name.clone();
+                        captures.push(Capture {
+                            source: delegate_prop.clone(),
+                            source_is_delegated_local: false,
+                            supertype_delegated: false,
+                            property: delegate_prop,
+                            ty: enclosing_info.delegate_ty.clone(),
+                            is_var: false,
+                            receiver: None,
+                            stored: true,
+                            delegated: Some(CapturedDelegated {
+                                alias_property: name.clone(),
+                                info: enclosing_info,
+                            }),
+                            span,
+                        });
+                        return None;
+                    }
                     if let Some(ty) = checker.enclosing_capture_type(name) {
                         let property = name.clone();
                         captures.push(Capture {
                             source: name.clone(),
+                            source_is_delegated_local: false,
+                            supertype_delegated: false,
                             property,
                             ty,
                             is_var: false,
                             receiver: None,
                             stored: !in_supertype_arguments,
+                            delegated: None,
                             span,
                         });
                         return None;
@@ -747,11 +914,14 @@ impl TypeChecker {
                     } else {
                         crate::scope::receiver_name(position)
                     },
+                    source_is_delegated_local: false,
+                    supertype_delegated: false,
                     property: format!("{}{}", OUTER_PREFIX, position),
                     ty,
                     is_var: false,
                     receiver: Some(position),
                     stored: !in_supertype_arguments,
+                    delegated: None,
                     span,
                 });
                 replacement
@@ -823,7 +993,7 @@ impl TypeChecker {
                 true,
                 value.span,
             ));
-            sources.push(None);
+            sources.push(CaptureSource::Function);
         }
         let mut records = Vec::new();
         for capture in &captures {
@@ -838,7 +1008,11 @@ impl TypeChecker {
                 capture.ty.is_function_value(),
                 capture.span,
             ));
-            sources.push(Some(capture.source.clone()));
+            sources.push(if capture.source_is_delegated_local {
+                CaptureSource::DelegatedLocal(capture.source.clone())
+            } else {
+                CaptureSource::Name(capture.source.clone())
+            });
             if capture.stored {
                 records.push(CaptureRecord {
                     property: capture.property.clone(),
@@ -909,6 +1083,104 @@ impl TypeChecker {
         self.register_class_bounds(&file);
         self.register_supertypes(&file);
         self.register_class_members(&file);
+        // Install synthetic private delegated properties (`<name>@capture`) on the object class
+        // for any captured delegated local, backed by its constructor's `<name>#delegate@capture`
+        // field so reads and writes inside the object call `getValue`/`setValue` on the shared
+        // delegate with `thisRef = null` (`property-delegation` D3).
+        let this_ty = self.class_this_type(&id);
+        for capture in &captures {
+            let Some(cap_del) = capture.delegated.as_ref().filter(|_| capture.stored) else {
+                continue;
+            };
+            let field_idx = self
+                .classes
+                .get(&id)
+                .and_then(|info| info.members.get(&capture.property))
+                .and_then(|member| match member {
+                    super::classes::Member::Property(prop) => prop.field,
+                    _ => None,
+                });
+            let Some(field_idx) = field_idx else {
+                continue;
+            };
+            let getter_sym = crate::scope::Symbol::function_with_defaults(
+                cap_del.alias_property.clone(),
+                Type::function(false, Vec::new(), cap_del.info.property_ty.clone()),
+                Vec::new(),
+                Vec::new(),
+                Visibility::Private,
+                self.current_package.clone(),
+                capture.span,
+            )
+            .with_module(self.module_path.clone());
+            let getter = super::extensions::Extension {
+                mode: prism_ast::decl::ReceiverMode::Consuming,
+                receiver: this_ty.clone(),
+                module: self.module_path.clone(),
+                symbol: getter_sym,
+                builtin: None,
+                property: true,
+                context: None,
+                is_operator: false,
+            };
+            let setter = cap_del.info.is_var.then(|| {
+                let sym = crate::scope::Symbol::function_with_defaults(
+                    format!(
+                        "{}{}",
+                        cap_del.alias_property,
+                        prism_ast::decl::SETTER_SUFFIX
+                    ),
+                    Type::function(false, vec![cap_del.info.property_ty.clone()], Type::Unit),
+                    vec!["value".to_string()],
+                    vec![None],
+                    Visibility::Private,
+                    self.current_package.clone(),
+                    capture.span,
+                )
+                .with_module(self.module_path.clone());
+                super::extensions::Extension {
+                    mode: prism_ast::decl::ReceiverMode::Consuming,
+                    receiver: this_ty.clone(),
+                    module: self.module_path.clone(),
+                    symbol: sym,
+                    builtin: None,
+                    property: false,
+                    context: None,
+                    is_operator: false,
+                }
+            });
+            self.note_receiver_name(&cap_del.alias_property);
+            if cap_del.info.is_var {
+                self.setter_names.insert(cap_del.alias_property.clone());
+            }
+            if let Some(info) = self.classes.get_mut(&id) {
+                info.members.insert(
+                    cap_del.alias_property.clone(),
+                    super::classes::Member::Property(Box::new(super::classes::Property {
+                        visibility: Visibility::Private,
+                        modifiers: prism_abi::AbiModifiers::default(),
+                        setter_visibility: Visibility::Private,
+                        is_var: cap_del.info.is_var,
+                        ty: Some(cap_del.info.property_ty.clone()),
+                        field: Some(field_idx),
+                        default_getter: false,
+                        default_setter: false,
+                        is_delegated: true,
+                        getter: Some(getter),
+                        setter,
+                        span: capture.span,
+                    })),
+                );
+            }
+            self.delegated_properties.insert(
+                (id.clone(), cap_del.alias_property.clone()),
+                cap_del.info.clone(),
+            );
+            self.object_delegated_captures
+                .entry(id.clone())
+                .or_default()
+                .push((cap_del.alias_property.clone(), capture.span));
+        }
         self.class_scope = class_scope;
         self.type_parameter_scope = type_parameters;
 
@@ -937,9 +1209,12 @@ impl TypeChecker {
             .iter()
             .map(|source| {
                 let value = match source {
-                    Some(source) if source == THIS => Expr::new(ExprKind::This, at),
-                    Some(source) => Expr::new(ExprKind::Ident(source.clone()), at),
-                    None => function.cloned().unwrap_or_else(|| {
+                    CaptureSource::Name(source) if source == THIS => Expr::new(ExprKind::This, at),
+                    CaptureSource::Name(source) => Expr::new(ExprKind::Ident(source.clone()), at),
+                    CaptureSource::DelegatedLocal(source) => {
+                        Expr::new(ExprKind::Ident(format!("$delegate_{}", source)), at)
+                    }
+                    CaptureSource::Function => function.cloned().unwrap_or_else(|| {
                         Expr::new(ExprKind::Literal(prism_ast::Literal::Null), at)
                     }),
                 };
@@ -952,9 +1227,40 @@ impl TypeChecker {
                 }
             })
             .collect();
+        let mut preinferred_keys = Vec::new();
+        for (source, arg) in class.sources.iter().zip(&arguments) {
+            if let CaptureSource::DelegatedLocal(local_name) = source {
+                let delegated_index = self.env.lookup(local_name).and_then(|sym| match &sym.kind {
+                    SymbolKind::Variable {
+                        delegated: Some(index),
+                        ..
+                    } => Some(*index),
+                    _ => None,
+                });
+                if let Some(dl) = delegated_index
+                    .and_then(|idx| self.builder.delegated_locals.get(idx as usize))
+                    .cloned()
+                {
+                    self.builder.use_local(dl.delegate_local, at);
+                    let node = self.add(
+                        prism_typed_tree::ExpressionKind::Local(dl.delegate_local),
+                        dl.delegate_ty,
+                        at,
+                    );
+                    let key = &arg.value as *const Expr as usize;
+                    self.preinferred_arguments.insert(key, (node, true));
+                    preinferred_keys.push(key);
+                }
+            }
+        }
         let callee = Expr::new(ExprKind::Ident(class.declaration.name.clone()), at);
         let type_arguments = class.type_arguments.clone();
-        self.infer_construction(&class.id, &callee, &type_arguments, &arguments, None, span)
+        let constructed =
+            self.infer_construction(&class.id, &callee, &type_arguments, &arguments, None, span);
+        for key in preinferred_keys {
+            self.preinferred_arguments.remove(&key);
+        }
+        constructed
     }
 
     /// The type parameters of the class of an object expression in a generic function, and
@@ -1019,7 +1325,13 @@ impl TypeChecker {
                     .iter()
                     .filter_map(|name| self.synthesized_types.get(name))
                     .any(mentions)
-                || captures.iter().any(|capture| mentions(&capture.ty));
+                || captures.iter().any(|capture| {
+                    mentions(&capture.ty)
+                        || capture
+                            .delegated
+                            .as_ref()
+                            .is_some_and(|d| mentions(&d.info.property_ty))
+                });
             if mentioned {
                 let argument = Type::Parameter(parameter.clone());
                 self.errors.push(TypeError::TypeArgumentNotAnObject {
@@ -1081,6 +1393,16 @@ impl TypeChecker {
         }
         for capture in captures.iter_mut() {
             capture.ty = capture.ty.map_parameters(&full);
+            if let Some(d) = &mut capture.delegated {
+                d.info.delegate_ty = d.info.delegate_ty.map_parameters(&full);
+                d.info.property_ty = d.info.property_ty.map_parameters(&full);
+                if let Some(getter) = &mut d.info.getter {
+                    getter.map_parameters(&full);
+                }
+                if let Some(setter) = &mut d.info.setter {
+                    setter.map_parameters(&full);
+                }
+            }
         }
         if let Some(function) = function {
             *function = function.map_parameters(&full);
@@ -1218,6 +1540,24 @@ impl TypeChecker {
             return None;
         }
         self.class_property(id, name)?.ty.clone()
+    }
+
+    /// The delegated-capture metadata of `name` (`<orig>@capture`) on the innermost enclosing
+    /// object expression, so a nested object expression forwards its hidden delegate field
+    /// rather than evaluating `getValue` eagerly.
+    fn enclosing_delegated_capture(
+        &self,
+        name: &str,
+    ) -> Option<super::delegation::DelegatedPropertyInfo> {
+        let Some(Type::Class { id, .. }) = self.receiver_types().next() else {
+            return None;
+        };
+        if !self.object_ids.contains(id) {
+            return None;
+        }
+        self.delegated_properties
+            .get(&(id.clone(), name.to_string()))
+            .cloned()
     }
 
     /// `name` read through the receiver at `position`, captured into `this@outer<position>`:

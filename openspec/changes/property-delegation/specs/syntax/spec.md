@@ -12,7 +12,7 @@ A member property MUST be `val` or `var`, a name, an optional `:` and type, then
 - **THEN** each parses as a delegated property with its visibility, modifiers, optional type, delegate expression and optional visibility-only setter
 
 ### Requirement: Class Forms That Are Not Supported Yet Are Rejected
-The parser MUST reject with `E2001`, naming the form as not supported yet: type parameters on a member function; `value`, `inner`, `annotation`, `lateinit`, `infix` and `suspend`; class delegation (`by` after a supertype); delegated top-level, extension, constructor or interface properties; a member with a receiver; a class or object in a function body; a labelled `this@`; a top-level `typealias`; and the forms of "Enum Class Bodies".
+The parser MUST reject with `E2001`, naming the form as not supported yet: type parameters on a member function; `value`, `inner`, `annotation`, `lateinit`, `infix` and `suspend`; class delegation (`by` after a supertype); delegated top-level, extension, constructor or interface properties; a member with a receiver; a class or object in a function body; a labelled `this@`; a top-level `typealias`; and the forms of "Enum Class Bodies". The last two say what to write instead.
 
 #### Scenario: Forms of later packets
 - **WHEN** parsing `class K { fun <T> id(x: T): T = x }`, `value class Dp(val value: Float)`, `val x by lazy { 1 }` at top level, `class F(l: Listener) : Listener by l`, `class E { fun Int.twice(): Int = this * 2 }`, `fun f() { class Local }`, `fun g() { object Local }` or `typealias Handler = (Int) -> Unit`

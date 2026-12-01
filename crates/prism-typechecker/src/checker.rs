@@ -448,6 +448,12 @@ pub struct TypeChecker {
     object_outer: HashMap<NominalId, Vec<(String, Type)>>,
     /// What each object class captured, for the dump.
     object_captures: HashMap<NominalId, Vec<object_expressions::CaptureRecord>>,
+    /// Synthetic delegated properties on object classes standing for captured delegated locals
+    /// (`(alias_property, span)`), whose getter/setter bodies are checked with the object class.
+    pub(crate) object_delegated_captures: HashMap<NominalId, Vec<(String, Span)>>,
+    /// Synthesized getter/setter `Item`s for `object_delegated_captures`, collected into the file
+    /// beside the object class's other items without span collisions.
+    pub(crate) object_delegated_items: HashMap<NominalId, Vec<prism_typed_tree::Item>>,
     /// The types the names a class the checker writes declares its parameters with stand for
     /// (`@type0`), which no source can spell.
     synthesized_types: HashMap<String, Type>,
@@ -569,6 +575,8 @@ impl TypeChecker {
             object_names: HashMap::new(),
             object_outer: HashMap::new(),
             object_captures: HashMap::new(),
+            object_delegated_captures: HashMap::new(),
+            object_delegated_items: HashMap::new(),
             synthesized_types: HashMap::new(),
             extended_by_objects: HashSet::new(),
             objects_extend_unknown: false,

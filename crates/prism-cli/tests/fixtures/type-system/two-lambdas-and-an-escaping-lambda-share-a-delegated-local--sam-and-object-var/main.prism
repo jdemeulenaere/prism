@@ -1,0 +1,33 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+
+fun interface Runner {
+    public fun run()
+}
+
+fun interface Maker {
+    public fun make(): Runner
+}
+
+fun main() {
+    var count by mutableStateOf(0)
+    val sam = Runner { count += 1 }
+    val obj = object : Runner {
+        public override fun run() {
+            count += 10
+        }
+    }
+    val nested = object : Maker {
+        public override fun make(): Runner = object : Runner {
+            public override fun run() {
+                count += 100
+            }
+        }
+    }
+    sam.run()
+    obj.run()
+    nested.make().run()
+    println(count)
+}

@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Unresolved Library Names Suggest Their Import
-When a bare name, type name (`E4001`), member/extension (`E4006`) or missing operator (`E4002`) is not found, and a public library declaration matches, the diagnostic MUST carry one help line per file naming its import (`import /prism/core/k_property`, `import /prism/core/lazy`, `import /prism/core/exceptions`, `import /prism/core/preconditions`). An extension MUST match only when its receiver type constructor is the receiver's, a library type or a type parameter.
+When a bare name, type name (`E4001`), member/extension (`E4006`) or missing operator (`E4002`) is not found and a public library declaration matches, the diagnostic MUST carry one help line per file naming its import (`k_property`, `lazy`, `exceptions`, `preconditions` included). An extension MUST match only when its receiver type constructor is the receiver's, a library type or a type parameter. A name no library file declares MUST get no such help.
 
 #### Scenario: An unimported library function
 - **WHEN** a file without imports declares `fun main() { println(1) }`

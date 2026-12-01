@@ -2382,6 +2382,11 @@ impl TypeChecker {
                 ClassMember::Init(_) | ClassMember::Constructor(_) => {}
             }
         }
+        if let Some(captured) = self.object_delegated_captures.get(&id).cloned() {
+            for (alias_name, capture_span) in captured {
+                self.check_captured_delegated_property_accessors(&id, &alias_name, capture_span);
+            }
+        }
         self.class_scope = saved;
     }
 
@@ -3106,6 +3111,7 @@ impl TypeChecker {
                 let mut found = crate::class_initialization::check_from(
                     self.builder.body(),
                     this,
+                    id,
                     &class.name,
                     &properties,
                     delegation.is_some(),
@@ -3769,7 +3775,7 @@ impl TypeChecker {
                 .collect();
             items.push(Item::Class(ClassItem {
                 type_parameters: self.types.nominal_parameters(&id).to_vec(),
-                id,
+                id: id.clone(),
                 visibility: class.visibility,
                 properties,
                 is_interface: false,
@@ -3813,6 +3819,9 @@ impl TypeChecker {
                 ClassMember::Class(nested) => self.class_items(nested, checked, items),
                 ClassMember::Init(_) => {}
             }
+        }
+        if let Some(captured) = self.object_delegated_items.remove(&id) {
+            items.extend(captured);
         }
     }
 }

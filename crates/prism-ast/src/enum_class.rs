@@ -173,24 +173,34 @@ impl ClassDecl {
             None => self.visibility,
         };
 
-        // The state of the entries: the constructor's parameters, the stored properties, the
-        // initializers and secondary constructors, in a hidden class of one object per entry.
+        // The state of the entries: the constructor's parameters, the stored and delegated
+        // properties, the initializers and secondary constructors, in a hidden class of one
+        // object per entry.
+        let holds_state = |property: &crate::class::PropertyDecl| {
+            property.is_stored() || property.delegate.is_some()
+        };
         let stored: Vec<&crate::class::PropertyDecl> = self
             .members
             .iter()
             .filter_map(|member| match member {
-                ClassMember::Property(property) if property.is_stored() => Some(property),
+                ClassMember::Property(property) if holds_state(property) => Some(property),
                 _ => None,
             })
             .collect();
+        let has_init = self
+            .members
+            .iter()
+            .any(|member| matches!(member, ClassMember::Init(_)));
         let has_state = self.constructor.is_some()
             || !stored.is_empty()
             // Arguments without a constructor are checked against the entry class's, which
             // has no parameter.
             || entries.iter().any(|entry| entry.arguments.is_some())
-            || self.members.iter().any(|member| {
-                matches!(member, ClassMember::Init(_) | ClassMember::Constructor(_))
-            });
+            || has_init
+            || self
+                .members
+                .iter()
+                .any(|member| matches!(member, ClassMember::Constructor(_)));
         let table_read = |member: &str, span: Span| {
             let table = ident(&table_name(&self.name), span);
             let ordinal = Expr::new(
@@ -320,6 +330,7 @@ impl ClassDecl {
             entry_class.visibility_written = false;
             entry_class.supertypes = Vec::new();
             entry_class.entries = None;
+            let provide_entry_self = !stored.is_empty() || has_init;
             if let Some(constructor) = &mut entry_class.constructor {
                 constructor.visibility = None;
                 for parameter in &mut constructor.params {
@@ -331,11 +342,42 @@ impl ClassDecl {
                     }
                 }
             }
+            if provide_entry_self {
+                let entry_self_param = crate::class::ConstructorParam {
+                    property: Some(PropertyModifier {
+                        is_var: false,
+                        visibility: Some(Visibility::Private),
+                    }),
+                    modifiers: crate::class::Modifiers::default(),
+                    param: crate::decl::Param {
+                        annotations: Vec::new(),
+                        name: "entry$self".to_string(),
+                        ty: enum_type(),
+                        kind: crate::ParameterKind::Plain,
+                        inline_modifier: crate::decl::InlineModifier::None,
+                        default_value: None,
+                        is_vararg: false,
+                        span,
+                    },
+                    span,
+                };
+                match &mut entry_class.constructor {
+                    Some(constructor) => constructor.params.insert(0, entry_self_param),
+                    None => {
+                        entry_class.constructor = Some(crate::class::PrimaryConstructor {
+                            visibility: None,
+                            has_keyword: false,
+                            params: vec![entry_self_param],
+                            span,
+                        });
+                    }
+                }
+            }
             entry_class.members = self
                 .members
                 .iter()
                 .filter_map(|member| match member {
-                    ClassMember::Property(property) if property.is_stored() => {
+                    ClassMember::Property(property) if holds_state(property) => {
                         let mut property = property.clone();
                         property.visibility = None;
                         if let Some(setter) = &mut property.setter {
@@ -343,16 +385,127 @@ impl ClassDecl {
                         }
                         Some(ClassMember::Property(property))
                     }
-                    ClassMember::Init(_) | ClassMember::Constructor(_) => Some(member.clone()),
+                    ClassMember::Init(_) => Some(member.clone()),
+                    ClassMember::Constructor(secondary) => {
+                        let mut secondary = secondary.clone();
+                        if provide_entry_self {
+                            secondary.params.insert(
+                                0,
+                                crate::decl::Param {
+                                    annotations: Vec::new(),
+                                    name: "entry$self".to_string(),
+                                    ty: enum_type(),
+                                    kind: crate::ParameterKind::Plain,
+                                    inline_modifier: crate::decl::InlineModifier::None,
+                                    default_value: None,
+                                    is_vararg: false,
+                                    span: secondary.span,
+                                },
+                            );
+                            if !secondary.super_call {
+                                match &mut secondary.delegation {
+                                    Some((args, _)) => {
+                                        args.insert(
+                                            0,
+                                            argument(ident("entry$self", secondary.span)),
+                                        );
+                                    }
+                                    None if self.constructor.is_none() => {
+                                        secondary.delegation = Some((
+                                            vec![argument(ident("entry$self", secondary.span))],
+                                            secondary.span,
+                                        ));
+                                    }
+                                    None => {}
+                                }
+                            }
+                        }
+                        Some(ClassMember::Constructor(secondary))
+                    }
                     _ => None,
                 })
                 .collect();
+            if provide_entry_self {
+                let declares = |member_name: &str| {
+                    self.constructor
+                        .as_ref()
+                        .is_some_and(|c| c.params.iter().any(|p| p.param.name == member_name))
+                        || self.members.iter().any(|m| match m {
+                            ClassMember::Property(p) => p.name == member_name,
+                            _ => false,
+                        })
+                };
+                let entry_getter = |member_name: &str, ty_name: &str, prop_span: Span| {
+                    ClassMember::Property(crate::class::PropertyDecl {
+                        annotations: Vec::new(),
+                        visibility: Some(Visibility::Private),
+                        modifiers: crate::class::Modifiers::default(),
+                        is_var: false,
+                        is_const: false,
+                        name: member_name.to_string(),
+                        name_span: prop_span,
+                        ty: Some(Type::named(ty_name, prop_span)),
+                        initializer: None,
+                        delegate: None,
+                        getter: Some(Getter {
+                            annotations: Vec::new(),
+                            is_compose: false,
+                            body: FunctionBody::Expr(Expr::new(
+                                ExprKind::MemberAccess {
+                                    target: Box::new(ident("entry$self", prop_span)),
+                                    member: member_name.to_string(),
+                                    is_safe_nav: false,
+                                },
+                                prop_span,
+                            )),
+                            span: prop_span,
+                        }),
+                        setter: None,
+                        getter_first: true,
+                        uses_field: false,
+                        span: prop_span,
+                    })
+                };
+                if !declares("name") {
+                    let prop_span = Span::new(
+                        self.span.start,
+                        self.span.start + 1,
+                        self.span.line,
+                        self.span.column,
+                    );
+                    entry_class
+                        .members
+                        .push(entry_getter("name", "String", prop_span));
+                }
+                if !declares("ordinal") {
+                    let prop_span = Span::new(
+                        self.span.start,
+                        self.span.start + 2,
+                        self.span.line,
+                        self.span.column,
+                    );
+                    entry_class
+                        .members
+                        .push(entry_getter("ordinal", "Int", prop_span));
+                }
+            }
             declarations.push(Declaration::Class(entry_class));
 
             let objects = entries
                 .iter()
                 .map(|entry| {
-                    let arguments = entry.arguments.clone().unwrap_or_default();
+                    let mut arguments = entry.arguments.clone().unwrap_or_default();
+                    if provide_entry_self {
+                        let entry_ref = Expr::new(
+                            ExprKind::MemberAccess {
+                                target: Box::new(ident(&self.name, entry.name_span)),
+                                member: entry.name.clone(),
+                                is_safe_nav: false,
+                            },
+                            entry.name_span,
+                        );
+                        arguments.insert(0, argument(entry_ref));
+                    }
                     argument(call(
                         ident(&entry_class_name(&self.name), entry.name_span),
                         arguments,
@@ -406,7 +559,7 @@ impl ClassDecl {
         // Members: a computed property and a function are extensions of the enum class.
         for member in &self.members {
             match member {
-                ClassMember::Property(property) if !property.is_stored() => {
+                ClassMember::Property(property) if !holds_state(property) => {
                     let Some(ty) = &property.ty else { continue };
                     declarations.push(Declaration::ExtensionProperty(ExtensionPropertyDecl {
                         annotations: generated(),

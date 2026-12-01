@@ -1,0 +1,19 @@
+// expect: ok
+// run: 0
+// injection: leaves a cycle
+// `lazy { factor * 6 }` captures the object expression until `x` is first read.
+import /prism/core
+import /prism/core/lazy
+
+interface HasVal {
+    public val x: Int
+}
+
+fun make(factor: Int): HasVal = object : HasVal {
+    public override val x: Int by lazy { factor * 6 }
+}
+
+fun main() {
+    val h = make(7)
+    println(h.x)
+}

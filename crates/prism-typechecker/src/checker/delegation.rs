@@ -71,6 +71,18 @@ pub(crate) struct ResolvedDelegateOperator {
     pub(crate) return_type: Type,
 }
 
+impl ResolvedDelegateOperator {
+    /// Remaps type parameters inside this resolved operator (used when an object expression in a
+    /// generic function lifts enclosing function type parameters onto the object's class).
+    pub(super) fn map_parameters(&mut self, f: &impl Fn(&TypeParameter) -> Option<Type>) {
+        self.reached = self.reached.map_parameters(f);
+        for param in &mut self.param_types {
+            *param = param.map_parameters(f);
+        }
+        self.return_type = self.return_type.map_parameters(f);
+    }
+}
+
 /// A delegated local binding (`val`/`var name[: T] by expr`) recorded on the active
 /// [`crate::builder::BodyBuilder`].
 #[derive(Debug, Clone)]
@@ -85,12 +97,17 @@ pub(crate) struct DelegatedLocal {
     pub(crate) setter: Option<ResolvedDelegateOperator>,
 }
 
-/// Resolved delegation metadata for a delegated class property (`val`/`var name[: T] by expr`).
+/// Resolved delegation metadata for a delegated class property (`val`/`var name[: T] by expr`),
+/// or for a synthetic private delegated property on an object class capturing a delegated local.
 #[derive(Debug, Clone)]
 pub(crate) struct DelegatedPropertyInfo {
     pub(crate) property_id: u32,
+    pub(crate) kproperty_name: String,
+    pub(crate) field_name: String,
+    pub(crate) local_this_ref: bool,
     pub(crate) delegate_ty: Type,
     pub(crate) property_ty: Type,
+    pub(crate) is_var: bool,
     pub(crate) getter: Option<ResolvedDelegateOperator>,
     pub(crate) setter: Option<ResolvedDelegateOperator>,
 }
@@ -112,6 +129,7 @@ struct RawCandidate {
     layers: Vec<Layer>,
     needs_upcast: bool,
     member_owner: Option<NominalId>,
+    member_visibility: Option<Visibility>,
 }
 
 /// Why a candidate failed to fit the delegation site, kept for clear diagnostics when no
@@ -261,7 +279,7 @@ impl TypeChecker {
                     "cannot delegate '{}' to nullable type '{}': unwrap the delegate before 'by'",
                     property_name, delegate_ty
                 ),
-                receiver: payload.as_ref().clone(),
+                receiver: peeled_ref.clone(),
                 function: op_name.to_string(),
                 help: Some(format!("unwrap the nullable delegate or declare '{}'", sig)),
                 span: by_span,
@@ -365,7 +383,12 @@ impl TypeChecker {
 
         // If the only matching candidate was inaccessible, report its visibility error (`E4007`).
         if let Some(raw) = visibility_error_candidate {
-            self.check_visibility(&raw.extension.symbol, by_span);
+            if let (Some(owner), Some(visibility)) = (&raw.member_owner, raw.member_visibility) {
+                self.errors
+                    .push(self.hidden_member_error(owner, op_name, visibility, by_span));
+            } else {
+                self.check_visibility(&raw.extension.symbol, by_span);
+            }
             return None;
         }
 
@@ -503,11 +526,13 @@ impl TypeChecker {
                 }
             }
 
-            // Level 0: Class or interface member functions (including inherited members).
+            // Level 0: Class or interface member functions (including inherited members; hidden
+            // members are kept so an inaccessible `private operator fun getValue` emits E4007).
             if let Type::Class { id, .. } | Type::Interface { id, .. } = &current {
                 let id = id.clone();
-                let visible = self.visible_member_functions(&id, op_name);
-                for (owner, key) in visible {
+                let members: Vec<(NominalId, String)> =
+                    self.member_functions(&id, op_name).to_vec();
+                for (owner, key) in members {
                     // Refine own member return type if unannotated.
                     if self.classes.get(&owner).is_some_and(|info| info.own) {
                         if let Some(member_fn) = self.member_function_with_key(&owner, &key) {
@@ -529,7 +554,9 @@ impl TypeChecker {
                     let is_op =
                         member_fn.extension.is_operator || self.overrides_operator(&owner, &key);
                     if !is_op {
-                        saw_unmarked = true;
+                        if self.class_member_visible(&owner, member_fn.visibility) {
+                            saw_unmarked = true;
+                        }
                         continue;
                     }
                     let (reached, needs_upcast) = if owner == id {
@@ -546,6 +573,7 @@ impl TypeChecker {
                     } else {
                         layers.clone()
                     };
+                    let member_visibility = Some(member_fn.visibility);
                     out.push(RawCandidate {
                         level: 0,
                         module: member_fn.extension.module.clone(),
@@ -555,6 +583,7 @@ impl TypeChecker {
                         layers: cand_layers,
                         needs_upcast: needs_upcast || from_bound,
                         member_owner: Some(owner),
+                        member_visibility,
                     });
                     found_at_layer = true;
                 }
@@ -594,6 +623,7 @@ impl TypeChecker {
                     },
                     needs_upcast: from_bound,
                     member_owner: None,
+                    member_visibility: None,
                 });
                 found_at_layer = true;
             }
@@ -651,6 +681,7 @@ impl TypeChecker {
                             layers: Vec::new(),
                             needs_upcast: true,
                             member_owner: None,
+                            member_visibility: None,
                         });
                         found_at_layer = true;
                     }
@@ -742,6 +773,36 @@ impl TypeChecker {
             if unsolved.is_some() || conflict.is_some() {
                 return Err(CandidateReject::SignatureMismatch);
             }
+            for (parameter, argument) in type_parameters.iter().zip(&solutions) {
+                if argument.reference_outside_functions().is_some() {
+                    return Err(CandidateReject::SignatureMismatch);
+                }
+                let marker_ok = match parameter.bound {
+                    None => true,
+                    Some(prism_ast::TypeMarker::Copy) => self.is_copy(argument),
+                    Some(prism_ast::TypeMarker::Clone) => self.is_clone(argument),
+                };
+                if !marker_ok {
+                    return Err(CandidateReject::SignatureMismatch);
+                }
+                if parameter.is_word
+                    && !parameter.is_class_parameter()
+                    && *argument != Type::Error
+                    && *argument != Type::Nothing
+                    && !self.types.has_word_form(argument)
+                    && !matches!(argument, Type::Nullable(inner) if **inner == Type::Nothing)
+                {
+                    return Err(CandidateReject::SignatureMismatch);
+                }
+                if let Some(bound) = &parameter.upper_bound {
+                    let bound = bound.substitute(&solutions);
+                    if *argument != Type::Error
+                        && !TypeRelations::is_assignable_in(argument, &bound, &self.types)
+                    {
+                        return Err(CandidateReject::SignatureMismatch);
+                    }
+                }
+            }
             let inst_params = params.iter().map(|p| p.substitute(&solutions)).collect();
             let inst_ret = ret.substitute(&solutions);
             (inst_params, inst_ret)
@@ -771,6 +832,11 @@ impl TypeChecker {
         }
 
         // Check visibility without emitting diagnostics yet.
+        if let (Some(owner), Some(visibility)) = (&raw.member_owner, raw.member_visibility) {
+            if !self.class_member_visible(owner, visibility) {
+                return Err(CandidateReject::Visibility);
+            }
+        }
         if self.visibility_error(&raw.extension.symbol, span).is_some() {
             return Err(CandidateReject::Visibility);
         }
@@ -1191,8 +1257,8 @@ impl TypeChecker {
         };
 
         // Update the hidden delegate field storage to `delegate_ty?` (checked so an indirect early
-        // read raises `UninitializedPropertyAccessException` naming `property_name`), except when
-        // the delegate type is already a nullable/word class type parameter.
+        // read raises `UninitializedPropertyAccessException` naming `property_name`), including
+        // bounded class type-parameter delegates whose zero word means uninitialized.
         let field_index = self
             .classes
             .get(id)
@@ -1202,11 +1268,10 @@ impl TypeChecker {
                 _ => None,
             });
         if let Some(index) = field_index {
-            let checked = !delegate_ty.is_class_parameter()
-                && !matches!(
-                    delegate_ty,
-                    Type::Nullable(_) | Type::Error | Type::Nothing | Type::Unit
-                );
+            let checked = !matches!(
+                delegate_ty,
+                Type::Nullable(_) | Type::Error | Type::Nothing | Type::Unit
+            );
             let storage = if checked {
                 delegate_ty.clone().nullable()
             } else {
@@ -1304,8 +1369,12 @@ impl TypeChecker {
 
         let info = DelegatedPropertyInfo {
             property_id,
+            kproperty_name: property_name.to_string(),
+            field_name: delegate_field_name(property_name),
+            local_this_ref: false,
             delegate_ty: delegate_ty.clone(),
             property_ty,
+            is_var,
             getter,
             setter,
         };
@@ -1317,7 +1386,7 @@ impl TypeChecker {
     /// `property` on class `id` (D2 of `property-delegation`).
     pub(super) fn check_delegated_property_accessors(
         &mut self,
-        class: &ClassDecl,
+        _class: &ClassDecl,
         id: &NominalId,
         property: &PropertyDecl,
     ) {
@@ -1347,50 +1416,108 @@ impl TypeChecker {
         else {
             return;
         };
-        self.check_delegated_property_accessor(
-            class,
+        let getter_item = self.synthesize_delegated_property_accessor(
             id,
-            property,
+            &property.name,
             field_index,
             &info,
             false,
             visibility,
             property.span,
         );
+        self.file.items.entry(property.span).or_insert(getter_item);
         if property.is_var {
-            self.check_delegated_property_accessor(
-                class,
+            let setter_item = self.synthesize_delegated_property_accessor(
                 id,
-                property,
+                &property.name,
                 field_index,
                 &info,
                 true,
                 setter_visibility,
                 delegate.by_span,
             );
+            self.file
+                .items
+                .entry(delegate.by_span)
+                .or_insert(setter_item);
+        }
+    }
+
+    /// Synthesizes the private getter (and setter for `var`) bodies of a captured delegated local
+    /// on an object-expression / SAM class `id` (`<name>@capture` backed by
+    /// `<name>#delegate@capture`), passing `null` as `thisRef` and preserving the original local's
+    /// static `KProperty<*>`.
+    pub(super) fn check_captured_delegated_property_accessors(
+        &mut self,
+        id: &NominalId,
+        alias_name: &str,
+        span: Span,
+    ) {
+        let key = (id.clone(), alias_name.to_string());
+        let Some(info) = self.delegated_properties.get(&key).cloned() else {
+            return;
+        };
+        let Some((field_index, visibility, setter_visibility)) = self
+            .classes
+            .get(id)
+            .and_then(|c| c.members.get(alias_name))
+            .and_then(|m| match m {
+                Member::Property(p) => Some((p.field?, p.visibility, p.setter_visibility)),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let getter_item = self.synthesize_delegated_property_accessor(
+            id,
+            alias_name,
+            field_index,
+            &info,
+            false,
+            visibility,
+            span,
+        );
+        self.object_delegated_items
+            .entry(id.clone())
+            .or_default()
+            .push(getter_item);
+        if info.is_var {
+            let setter_item = self.synthesize_delegated_property_accessor(
+                id,
+                alias_name,
+                field_index,
+                &info,
+                true,
+                setter_visibility,
+                span,
+            );
+            self.object_delegated_items
+                .entry(id.clone())
+                .or_default()
+                .push(setter_item);
         }
     }
 
     /// Synthesizes one accessor body (getter when `!is_setter`, setter when `is_setter`) for a
-    /// delegated class property: reads the checked hidden delegate field `this.<name>#delegate`,
-    /// passes `this` as `thisRef` and the static `KProperty<*>` descriptor, and invokes the
-    /// pre-resolved `getValue`/`setValue`.
+    /// delegated class property (or captured delegated local on an object class): reads the
+    /// hidden delegate field `this.<info.field_name>`, passes `this` (or `null` when
+    /// `info.local_this_ref`) as `thisRef` and the static `KProperty<*>` descriptor, and invokes
+    /// the pre-resolved `getValue`/`setValue`.
     #[allow(clippy::too_many_arguments)]
-    fn check_delegated_property_accessor(
+    fn synthesize_delegated_property_accessor(
         &mut self,
-        _class: &ClassDecl,
         id: &NominalId,
-        property: &PropertyDecl,
+        property_name: &str,
         field_index: usize,
         info: &DelegatedPropertyInfo,
         is_setter: bool,
         visibility: Visibility,
         item_span: Span,
-    ) {
+    ) -> Item {
         let accessor_name = if is_setter {
-            format!("{}{}", property.name, SETTER_SUFFIX)
+            format!("{}{}", property_name, SETTER_SUFFIX)
         } else {
-            property.name.clone()
+            property_name.to_string()
         };
         let plain_class = Type::plain_class(id.clone());
         let this_ty = self.class_this_type(id);
@@ -1429,7 +1556,7 @@ impl TypeChecker {
         let convention = self.written_views.get(&path).and_then(|_| {
             self.classes
                 .get(id)
-                .and_then(|c| c.members.get(&property.name))
+                .and_then(|c| c.members.get(property_name))
                 .and_then(|m| match m {
                     Member::Property(p) => {
                         if is_setter {
@@ -1564,7 +1691,7 @@ impl TypeChecker {
                 ExpressionKind::Field {
                     base: contents,
                     index: field_index,
-                    name: delegate_field_name(&property.name),
+                    name: info.field_name.clone(),
                 },
                 storage_ty,
                 item_span,
@@ -1582,17 +1709,21 @@ impl TypeChecker {
                 field
             };
 
-            self.builder.use_local(this_local, item_span);
-            let this_read = self.add(
-                ExpressionKind::Local(this_local),
-                this_ty.clone(),
-                item_span,
-            );
-            let this_ref = self.add(
-                ExpressionKind::Share { place: this_read },
-                this_ty.clone(),
-                item_span,
-            );
+            let this_ref_arg = if info.local_this_ref {
+                None
+            } else {
+                self.builder.use_local(this_local, item_span);
+                let this_read = self.add(
+                    ExpressionKind::Local(this_local),
+                    this_ty.clone(),
+                    item_span,
+                );
+                Some(self.add(
+                    ExpressionKind::Share { place: this_read },
+                    this_ty.clone(),
+                    item_span,
+                ))
+            };
 
             if is_setter {
                 let setter = info.setter.as_ref().expect("checked above");
@@ -1609,9 +1740,9 @@ impl TypeChecker {
                     setter,
                     delegate_place,
                     true,
-                    Some(this_ref),
+                    this_ref_arg,
                     info.property_id,
-                    &property.name,
+                    &info.kproperty_name,
                     Some(val_consumed),
                     None,
                     item_span,
@@ -1636,9 +1767,9 @@ impl TypeChecker {
                     getter,
                     delegate_place,
                     true,
-                    Some(this_ref),
+                    this_ref_arg,
                     info.property_id,
-                    &property.name,
+                    &info.kproperty_name,
                     None,
                     Some(&info.property_ty),
                     item_span,
@@ -1691,11 +1822,10 @@ impl TypeChecker {
         self.in_function = prev_in_func;
 
         let default_inputs = vec![prism_ast::DefaultInputs::ALL; parameters.len()];
-        self.finish_body(
+        self.finish_body_item(
             previous,
             crate::captures::BodyKind::Function,
             false,
-            item_span,
             |body| {
                 Item::Function(FunctionItem {
                     path,
@@ -1712,6 +1842,6 @@ impl TypeChecker {
                     span: item_span,
                 })
             },
-        );
+        )
     }
 }

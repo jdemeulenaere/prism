@@ -101,6 +101,7 @@ struct State {
 struct Pass<'a> {
     body: &'a Body,
     this: LocalId,
+    class_id: &'a prism_typed_tree::NominalId,
     class: &'a str,
     properties: &'a [StoredProperty],
     state: State,
@@ -121,6 +122,7 @@ struct Pass<'a> {
 pub(crate) fn check_from(
     body: &Body,
     this: LocalId,
+    class_id: &prism_typed_tree::NominalId,
     class: &str,
     properties: &[StoredProperty],
     initialized: bool,
@@ -128,6 +130,7 @@ pub(crate) fn check_from(
     let mut pass = Pass {
         body,
         this,
+        class_id,
         class,
         properties,
         state: State {
@@ -255,7 +258,7 @@ impl<'a> Pass<'a> {
                 // superclass's accessor directly and does not read this class's delegate.
                 let is_self_class = matches!(
                     &path.receiver,
-                    Some(prism_typed_tree::Type::Class { id, .. }) if id.name == self.class
+                    Some(prism_typed_tree::Type::Class { id, .. }) if id == self.class_id
                 );
                 if !is_self_class {
                     return None;

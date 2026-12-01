@@ -939,7 +939,9 @@ fn leaks_only_cycles(stderr: &str) -> bool {
     else {
         return false;
     };
-    // The cycles' members, as `<type> (<site>)`.
+    // The cycles' members, as `<type> (<site>)`. A function type name itself contains ` -> `
+    // (`() -> Int`), so split only on arrows that follow a `<site>` token `(<file>:<line>:<col>)`
+    // (or `(the runtime)` / `(foreign code)`).
     let mut members = Vec::new();
     for line in &lines[cycles_at + 1..] {
         let Some(path) = line.strip_prefix("  ") else {
@@ -948,7 +950,7 @@ fn leaks_only_cycles(stderr: &str) -> bool {
         if path.starts_with("... and ") {
             return false;
         }
-        members.extend(path.split(" -> ").map(str::to_string));
+        members.extend(split_cycle_path(path).into_iter().map(str::to_string));
     }
     // Every line `  <type>, created at <site>: <count>` of the objects still live names a
     // member.
@@ -978,6 +980,40 @@ fn leaks_only_cycles(stderr: &str) -> bool {
         objects += 1;
     }
     objects > 0
+}
+
+fn split_cycle_path(path: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (idx, _) in path.match_indices(" -> ") {
+        let candidate = &path[start..idx];
+        let ends_with_site = candidate
+            .strip_suffix(')')
+            .and_then(|without_close| without_close.rsplit_once(" ("))
+            .is_some_and(|(_, site)| is_cycle_site(site));
+        if ends_with_site {
+            parts.push(candidate);
+            start = idx + " -> ".len();
+        }
+    }
+    parts.push(&path[start..]);
+    parts
+}
+
+fn is_cycle_site(site: &str) -> bool {
+    if site == "the runtime" || site == "foreign code" {
+        return true;
+    }
+    let Some((rest, col)) = site.rsplit_once(':') else {
+        return false;
+    };
+    let Some((_, line)) = rest.rsplit_once(':') else {
+        return false;
+    };
+    !line.is_empty()
+        && line.bytes().all(|b| b.is_ascii_digit())
+        && !col.is_empty()
+        && col.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The cold and warm runs of [`check_run`], against the case's status and snapshots.

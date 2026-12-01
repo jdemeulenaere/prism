@@ -1,0 +1,62 @@
+// expect: ok
+// run: 0
+import /prism/compose/runtime/state
+import /prism/core
+import /prism/core/k_property
+import /prism/core/lazy
+
+fun interface StrSupplier {
+    public fun get(): String
+}
+
+class CheckLocal {
+    public operator fun getValue(thisRef: Nothing?, property: KProperty<*>): String =
+        property.name + ":" + (thisRef == null).toString()
+}
+
+open class Base(public val initial: String) {
+    public open fun read(): String = initial
+}
+
+fun interface BoxFn<T> {
+    public fun get(): T
+}
+
+fun <T> makeSupplier(src: Lazy<T>): BoxFn<T> {
+    val v by src
+    return BoxFn { v }
+}
+
+fun main() {
+    val st = mutableStateOf("BEFORE")
+    val live by st
+    val ran = mutableStateOf(0)
+    val d by lazy {
+        ran.value += 1
+        "LAZY"
+    }
+    val s = StrSupplier { "$live:$d" }
+    val o = object : StrSupplier {
+        public override fun get(): String = "$live:$d"
+    }
+    println("after-ctor=${ran.value}")
+    st.value = "AFTER"
+    println("read=${s.get()}")
+    println("obj=${o.get()}")
+    println("after-read=${ran.value}")
+
+    val secret by CheckLocal()
+    val f = StrSupplier { secret }
+    println(f.get())
+
+    val st2 = mutableStateOf("v1")
+    val live2 by st2
+    val sub = object : Base(live2) {
+        public override fun read(): String = initial + "->" + live2
+    }
+    st2.value = "v2"
+    println(sub.read())
+
+    val g = makeSupplier(lazy { "gen-ok" })
+    println(g.get())
+}

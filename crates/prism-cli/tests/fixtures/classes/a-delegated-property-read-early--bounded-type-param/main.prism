@@ -1,0 +1,19 @@
+// expect: ok
+// run: 101
+import /prism/compose/runtime/state
+import /prism/core
+
+class Box<D : State<Int>>(d: D) {
+    init {
+        readX()
+    }
+
+    public val x: Int by d
+
+    private fun readX(): Int = x
+}
+
+fun main() {
+    val b = Box(mutableStateOf(7))
+    println(b.x)
+}

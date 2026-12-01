@@ -53,6 +53,7 @@ The example apps and the guide move to `by` where their Kotlin originals have it
 
 - **Every read is a call until `inline` expands.** D6's first row is the price; it is a direct call of a two-instruction body.
 - **A delegated property in a class changes its layout by a hidden property.** The layout rules and the reload fingerprint already cover a stored property.
+- **Unread `by lazy { ... }` capturing `this` on a class property.** `UnsafeLazyImpl` clears `initializer = null` on first read; before first read (or if a property is never read), `Host -> UnsafeLazyImpl -> lambda -> Host` is a reference cycle until D-024's self-capturing-lambda packet lands.
 
 ## What a reviewer should attack
 

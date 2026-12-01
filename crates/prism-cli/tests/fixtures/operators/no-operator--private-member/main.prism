@@ -1,0 +1,10 @@
+// expect: E4007
+import /prism/core/k_property
+
+class Secret(private val v: Int) {
+    private operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+}
+
+fun main() {
+    val x by Secret(1)
+}

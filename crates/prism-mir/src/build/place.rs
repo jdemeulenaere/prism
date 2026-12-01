@@ -407,18 +407,25 @@ impl Builder<'_> {
                     storage,
                     checked: false,
                 } => {
-                    projections.push(Projection::Payload);
+                    if self.expression(*storage).ty != self.expression(current).ty {
+                        projections.push(Projection::Payload);
+                    }
                     current = *storage;
                 }
                 // The same after a test of the storage, which ends the program when the
-                // property is not initialized yet.
+                // property is not initialized yet. When the payload type is a class type
+                // parameter, both `D` and `D?` lower to `Any?`: the check still runs and the
+                // place stays `Any?` without an extra `Projection::Payload`.
                 ExpressionKind::PropertyPayload {
                     storage,
                     checked: true,
                 } => {
                     let storage = *storage;
+                    let same_ty = self.expression(storage).ty == self.expression(current).ty;
                     let mut place = self.checked_storage(storage);
-                    place.projections.push(Projection::Payload);
+                    if !same_ty {
+                        place.projections.push(Projection::Payload);
+                    }
                     projections.reverse();
                     place.projections.extend(projections);
                     return place;
@@ -835,10 +842,16 @@ impl Builder<'_> {
                 steps.push(Projection::Deref);
                 Some((local, steps))
             }
-            ExpressionKind::SmartCast { place }
-            | ExpressionKind::PropertyPayload { storage: place, .. } => {
+            ExpressionKind::SmartCast { place } => {
                 let (local, mut steps) = self.place_path(*place)?;
                 steps.push(Projection::Payload);
+                Some((local, steps))
+            }
+            ExpressionKind::PropertyPayload { storage, .. } => {
+                let (local, mut steps) = self.place_path(*storage)?;
+                if self.expression(*storage).ty != self.expression(id).ty {
+                    steps.push(Projection::Payload);
+                }
                 Some((local, steps))
             }
             _ => None,
@@ -947,7 +960,11 @@ impl Builder<'_> {
                     return self.expression_into(None, value);
                 };
                 let operand = self.operand(value);
-                self.assign(destination.clone(), Rvalue::WrapNullable(operand), span);
+                if self.expression(value).ty == *ty {
+                    self.assign(destination.clone(), Rvalue::Use(operand), span);
+                } else {
+                    self.assign(destination.clone(), Rvalue::WrapNullable(operand), span);
+                }
             }
             CoercionKind::Subtype => {
                 let value_kind = &self.expression(value).kind;

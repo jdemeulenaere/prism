@@ -6,9 +6,6 @@ package prism.core
 import /prism/core/k_property
 import /prism/core/primitives
 
-// Sentinel distinguishing an uninitialized `UnsafeLazyImpl` from a cached `null` value.
-private object UninitializedValue
-
 // A value computed lazily on its first read and cached thereafter, matching `kotlin.Lazy`.
 public interface Lazy<out T> {
     // The lazily computed value of this `Lazy` instance.
@@ -36,21 +33,19 @@ internal class UnsafeLazyImpl<out T>(
     initializer: () -> Any?,
 ) : Lazy<T> {
     private var initializer: (() -> Any?)? = initializer
-    private var held: Any? = UninitializedValue
+    private var held: Any? = null
 
     override val value: T
         get() {
-            if (held === UninitializedValue) {
-                val init = initializer
-                if (init != null) {
-                    held = init()
-                    initializer = null
-                }
+            val init = initializer
+            if (init != null) {
+                held = init()
+                initializer = null
             }
             return held as T
         }
 
-    override fun isInitialized(): Boolean = held !== UninitializedValue
+    override fun isInitialized(): Boolean = initializer == null
 
     override fun toString(): String =
         if (isInitialized()) {

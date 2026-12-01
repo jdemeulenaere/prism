@@ -1,0 +1,20 @@
+// expect: ok
+// run: 0
+// injection: leaves a cycle
+// `lazy { x * 2 }` captures `this` until `derived` is first read.
+import /prism/core
+import /prism/core/lazy
+
+open class Base(public open val x: Int) {
+    public val derived: Int by lazy { x * 2 }
+    public val normal: Int = x
+}
+
+class Sub : Base(1) {
+    public override val x: Int = 10
+}
+
+fun main() {
+    val s = Sub()
+    println("derived=${s.derived},normal=${s.normal}")
+}

@@ -327,6 +327,17 @@ impl TypeChecker {
         span: Span,
         item: impl FnOnce(prism_typed_tree::BodyId) -> Item,
     ) {
+        let built = self.finish_body_item(previous, kind, composable, item);
+        self.file.items.entry(span).or_insert(built);
+    }
+
+    pub(super) fn finish_body_item(
+        &mut self,
+        previous: BodyBuilder,
+        kind: BodyKind,
+        composable: bool,
+        item: impl FnOnce(prism_typed_tree::BodyId) -> Item,
+    ) -> Item {
         self.report_impossible_smart_casts();
         let built = std::mem::replace(&mut self.builder, previous);
         let has_closures = built.has_closures();
@@ -349,7 +360,7 @@ impl TypeChecker {
             self.errors.extend(errors);
         }
         let body = self.file.bodies.alloc(built);
-        self.file.items.entry(span).or_insert_with(|| item(body));
+        item(body)
     }
 
     // Also structs: a field default is a parameter default of the constructor.

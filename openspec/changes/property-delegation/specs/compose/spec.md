@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The Compose Runtime Module
-The bundled module `/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose` and `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope`, `invalidate`, the state library (`State`, `MutableState`, `SnapshotMutableState`, `mutableStateOf`, `State.getValue`, `MutableState.setValue`, `SnapshotMutationPolicy` and its three policies, `SnapshotStateList`, `mutableStateListOf`), and `SideEffect`. Files MUST import them explicitly.
+`/prism/compose/runtime` MUST declare `Composition`, `composition`, `setContent`, `recompose`, `dump`, `remember`, `key`, `currentComposer`, `RecomposeScope`, `currentRecomposeScope`, `invalidate`, `State`, `MutableState`, `SnapshotMutableState`, `mutableStateOf`, `State.getValue`, `MutableState.setValue`, `SnapshotMutationPolicy` (3 policies), `SnapshotStateList`, `mutableStateListOf`, `SideEffect`. A file MUST import them, and a file that does not MAY declare any of those names as its own.
 
 #### Scenario: Compose primitives are imported
 - **WHEN** a file declaring `import /prism/compose/runtime` declares `compose fun Counter() { val id = remember { 7 }; val s = currentRecomposeScope() }` and `fun main() { val c = composition { Counter() } }`, and the same declarations are checked without the import

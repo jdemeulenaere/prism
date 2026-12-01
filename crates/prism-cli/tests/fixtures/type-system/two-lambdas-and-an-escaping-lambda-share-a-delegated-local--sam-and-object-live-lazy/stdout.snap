@@ -1,0 +1,7 @@
+after-ctor=0
+read=AFTER:LAZY
+obj=AFTER:LAZY
+after-read=1
+secret:true
+v1->v2
+gen-ok

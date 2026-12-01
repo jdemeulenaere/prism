@@ -1,0 +1,2 @@
+UninitializedPropertyAccessException: 'x' of main::Box was read before it was initialized
+  at main.prism:11:5

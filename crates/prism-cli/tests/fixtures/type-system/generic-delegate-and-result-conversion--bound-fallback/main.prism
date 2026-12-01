@@ -1,0 +1,25 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+import /prism/core/k_property
+
+class Plain(public val n: Int)
+open class BaseBox<T>(public val v: T)
+class SubBox<T>(v: T) : BaseBox<T>(v)
+
+operator fun <T : Comparable<T>> SubBox<T>.getValue(
+    thisRef: Any?,
+    property: KProperty<*>,
+): String = "comp"
+
+operator fun <T> BaseBox<T>.getValue(
+    thisRef: Any?,
+    property: KProperty<*>,
+): String = "fallback"
+
+fun main() {
+    val a by SubBox(1)
+    val b by SubBox(Plain(2))
+    println("$a,$b")
+}

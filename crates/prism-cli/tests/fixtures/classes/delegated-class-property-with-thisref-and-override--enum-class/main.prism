@@ -1,0 +1,37 @@
+// expect: ok
+// run: 0
+// injection: leaves a cycle
+// `lazy { "$name:$code" }` captures the entry object until `label` is first read.
+import /prism/core
+import /prism/core/k_property
+import /prism/core/lazy
+
+class Box(private var v: Int) {
+    public operator fun getValue(thisRef: Any?, property: KProperty<*>): Int = v
+    public operator fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
+        v = value
+    }
+}
+
+enum class Color(val code: Int) {
+    RED(1),
+    BLUE(2);
+
+    val label: String by lazy { "$name:$code" }
+}
+
+enum class Level(val base: Int) {
+    LOW(1),
+    HIGH(2);
+
+    var tag: Int by Box(base * 10)
+}
+
+fun main() {
+    println(Color.RED.label)
+    println(Color.BLUE.label)
+    println(Level.LOW.tag)
+    Level.LOW.tag = 99
+    println(Level.LOW.tag)
+    println(Level.HIGH.tag)
+}

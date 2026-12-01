@@ -1,0 +1,15 @@
+// expect: E4002
+import /prism/core/comparable
+import /prism/core/k_property
+
+class Plain(public val n: Int)
+class Box<T>(public val v: T)
+
+operator fun <T : Comparable<T>> Box<T>.getValue(
+    thisRef: Any?,
+    property: KProperty<*>,
+): T = this.v
+
+fun main() {
+    val x by Box(Plain(1))
+}

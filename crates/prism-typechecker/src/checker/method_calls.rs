@@ -1890,9 +1890,10 @@ impl TypeChecker {
         let read = self.call_extension(call, &extension, &reached, receiver, span);
         self.builder.property_read_spans.insert(span);
         if is_delegated_property {
+            let shown = member.strip_suffix("@capture").unwrap_or(member);
             self.builder
                 .delegated_read_spans
-                .insert(span, member.to_string());
+                .insert(span, shown.to_string());
         }
         Some(if through_nullable {
             self.close_chain(joined, read, SafeNavigationOrigin::Written, span)
