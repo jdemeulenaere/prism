@@ -1,0 +1,81 @@
+// expect: ok
+// run: 0
+import iface
+import /prism/core
+
+interface HasCb {
+    var cb: () -> Unit
+    fun ping()
+
+    fun install() {
+        this.cb = { ping() }
+    }
+}
+
+sealed interface SealedCb {
+    var cb: () -> Unit
+    fun ping()
+
+    fun install() {
+        this.cb = { ping() }
+    }
+}
+
+class LocalImpl : HasCb {
+    var count: Int = 0
+    override var cb: () -> Unit = {}
+
+    override fun ping() {
+        count += 1
+    }
+}
+
+class RemoteImpl : SubCb {
+    var count: Int = 0
+    override var cb: () -> Unit = {}
+    override var subCb: () -> Unit = {}
+
+    override fun ping() {
+        count += 10
+    }
+}
+
+class SealedImpl : SealedCb {
+    var count: Int = 0
+    override var cb: () -> Unit = {}
+
+    override fun ping() {
+        count += 5
+    }
+}
+
+fun makeOutsideRemote(): () -> Unit {
+    val r = RemoteImpl()
+    r.installSub()
+    return r.subCb
+}
+
+fun main() {
+    val local = LocalImpl()
+    local.install()
+    local.cb()
+    local.cb()
+    println(local.count)
+
+    val remote = RemoteImpl()
+    remote.install()
+    remote.cb()
+    remote.installSub()
+    remote.subCb()
+    println(remote.count)
+
+    val sealedOne = SealedImpl()
+    sealedOne.install()
+    sealedOne.cb()
+    println(sealedOne.count)
+
+    val outside = makeOutsideRemote()
+    outside()
+    outside()
+    println("ok")
+}

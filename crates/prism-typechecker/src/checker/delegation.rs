@@ -114,7 +114,7 @@ pub(crate) struct DelegatedPropertyInfo {
 
 /// The name of the hidden stored field that holds the delegate of the delegated class property
 /// `name` (D2 of `property-delegation`). MIR strips `#delegate` when reporting an early read.
-pub(super) fn delegate_field_name(name: &str) -> String {
+pub(crate) fn delegate_field_name(name: &str) -> String {
     format!("{}#delegate", name)
 }
 

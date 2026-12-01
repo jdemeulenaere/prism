@@ -1,0 +1,29 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Model(val label: String) {
+    var n: Int = 0
+    val makeInner: () -> (() -> Int) = {
+        ({
+            n += label.length
+            n
+        })
+    }
+}
+
+fun createInner(): () -> Int {
+    val m = Model("hi" + "!")
+    val outer = m.makeInner
+    return outer()
+}
+
+fun main() {
+    val inner = createInner()
+    println(inner())
+    println(inner())
+
+    val direct = Model("ab" + "cd").makeInner()
+    println(direct())
+    println(direct())
+}

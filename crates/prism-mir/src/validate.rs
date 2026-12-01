@@ -260,9 +260,9 @@ impl Validator<'_> {
             } else {
                 let owner_local = LocalId((body.argument_count + 1) as u32);
                 if let Some(decl) = body.locals.get(owner_local) {
-                    if !matches!(decl.ty, Type::Rc(_) | Type::Error) {
+                    if !matches!(decl.ty, Type::Rc(_) | Type::Any | Type::Error) {
                         self.report(format!(
-                            "part closure capture 0 must be a class share (Rc), found {}",
+                            "part closure capture 0 must be a class share (Rc) or interface word (Any), found {}",
                             decl.ty
                         ));
                     }

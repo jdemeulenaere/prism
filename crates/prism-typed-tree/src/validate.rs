@@ -1395,12 +1395,19 @@ impl Validator<'_> {
                         first.projections.is_empty()
                             && first.mode == CaptureMode::Share
                             && self.body.locals.get(first.local).is_some_and(|local| {
-                                matches!(local.ty, Type::Class { .. } | Type::Rc(_) | Type::Error)
+                                matches!(
+                                    local.ty,
+                                    Type::Class { .. }
+                                        | Type::Interface { .. }
+                                        | Type::Rc(_)
+                                        | Type::Any
+                                        | Type::Error
+                                )
                             })
                     });
                     if !valid_owner {
                         self.report(format!(
-                            "part closure {} must capture its class owner by share at index 0",
+                            "part closure {} must capture its class or interface owner by share at index 0",
                             id.0
                         ));
                     }

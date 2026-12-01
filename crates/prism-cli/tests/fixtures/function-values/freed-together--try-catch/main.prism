@@ -1,0 +1,60 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+class Model {
+    var n: Int = 0
+    var p: () -> Unit = {}
+    var nullable: (() -> Unit)? = null
+
+    fun setViaTry(fail: Bool) {
+        p = try {
+            if (fail) {
+                throw RuntimeException("fail")
+            }
+            ({ n += 1 })
+        } catch (e: RuntimeException) {
+            ({ n += 2 })
+        }
+    }
+
+    fun setViaTryFinally(fail: Bool) {
+        var ranFinally = 0
+        nullable = try {
+            if (fail) {
+                throw RuntimeException("boom")
+            }
+            ({ n += 10 })
+        } catch (e: RuntimeException) {
+            ({ n += 20 })
+        } finally {
+            ranFinally += 1
+        }
+        n += ranFinally
+    }
+}
+
+fun makeFromCatch(): () -> Unit {
+    val m = Model()
+    m.setViaTry(true)
+    return m.p
+}
+
+fun main() {
+    val m = Model()
+    m.setViaTry(false)
+    m.p()
+    m.setViaTry(true)
+    m.p()
+    m.setViaTryFinally(false)
+    m.nullable?.invoke()
+    m.setViaTryFinally(true)
+    m.nullable?.invoke()
+    println(m.n)
+
+    val outside = makeFromCatch()
+    outside()
+    outside()
+    println("ok")
+}

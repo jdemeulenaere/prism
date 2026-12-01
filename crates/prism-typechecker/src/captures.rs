@@ -458,9 +458,11 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// If `id` names the current class `this` binding (peeling harmless coercions, shares,
-    /// moves, copies, borrows, smart casts, and temporaries), returns its local id.
-    fn this_class_local(&self, mut id: ExpressionId) -> Option<LocalId> {
+    /// If `id` names the current class or user-interface `this` binding (peeling harmless
+    /// coercions, shares, moves, copies, borrows, smart casts, and temporaries), returns its
+    /// local id. Excludes `/prism/core/comparable::Comparable`, which scalars implement as
+    /// narrow immediates rather than heap class objects.
+    fn this_owner_local(&self, mut id: ExpressionId) -> Option<LocalId> {
         loop {
             match &self.body.expressions[id].kind {
                 ExpressionKind::Temporary { value }
@@ -471,18 +473,49 @@ impl<'a> Graph<'a> {
                 | ExpressionKind::Borrow { place: value, .. } => id = *value,
                 ExpressionKind::Coerce {
                     value,
-                    kind: CoercionKind::Upcast | CoercionKind::Subtype,
+                    kind: CoercionKind::Upcast | CoercionKind::Subtype | CoercionKind::Box,
                 } => id = *value,
                 ExpressionKind::Local(local) => {
                     let decl = &self.body.locals[*local];
-                    return (decl.name == "this"
-                        && !decl.mutable
-                        && matches!(decl.ty, Type::Class { .. }))
-                    .then_some(*local);
+                    let is_heap_owner = match &decl.ty {
+                        Type::Class { .. } => true,
+                        Type::Interface { id, .. } => {
+                            !(id.module == "prism/core/comparable" && id.name == "Comparable")
+                        }
+                        _ => false,
+                    };
+                    return (decl.name == "this" && !decl.mutable && is_heap_owner)
+                        .then_some(*local);
                 }
                 _ => return None,
             }
         }
+    }
+
+    /// Whether `setter_name` (`<prop>#set`) on `receiver` targets a delegated property (`by`,
+    /// D2 of `property-delegation`), which stores its hidden delegate in `<prop>#delegate`
+    /// rather than storing the property value directly on `this`.
+    fn is_delegated_property(&self, receiver: LocalId, setter_name: &str) -> bool {
+        let Some(prop_name) = setter_name.strip_suffix(prism_ast::decl::SETTER_SUFFIX) else {
+            return false;
+        };
+        let Type::Class { id, .. } = &self.body.locals[receiver].ty else {
+            return false;
+        };
+        let delegate_field = crate::checker::delegation::delegate_field_name(prop_name);
+        for class in std::iter::once(id).chain(self.types.superclass_chain(id).iter()) {
+            if let Some(fields) = self.types.struct_fields(class) {
+                for (name, _, _) in fields {
+                    if name == prop_name {
+                        return false;
+                    }
+                    if name == &delegate_field {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// If `target` is a direct function-typed property of a class `this` (`(*this).p`),
@@ -500,11 +533,12 @@ impl<'a> Graph<'a> {
         if !matches!(self.body.expressions[*pointer].ty, Type::Class { .. }) {
             return None;
         }
-        self.this_class_local(*pointer)
+        self.this_owner_local(*pointer)
     }
 
     /// Records any lambda written directly as the value of `id` (through temporaries, nullable
-    /// or subtype coercions, and conditional/block tails) as a candidate part closure of `owner`.
+    /// or subtype coercions, conditionals, `try`/`catch`, and block tails) as a candidate part
+    /// closure of `owner`.
     fn record_part_closures(&mut self, id: ExpressionId, owner: LocalId) {
         match &self.body.expressions[id].kind {
             ExpressionKind::Closure { .. } => {
@@ -530,6 +564,14 @@ impl<'a> Graph<'a> {
                 let bodies: Vec<ExpressionId> = branches.iter().map(|b| b.body).collect();
                 for body in bodies {
                     self.record_part_closures(body, owner);
+                }
+            }
+            ExpressionKind::Try { body, catches, .. } => {
+                let body = *body;
+                let catch_bodies: Vec<ExpressionId> = catches.iter().map(|c| c.body).collect();
+                self.record_part_closures(body, owner);
+                for catch_body in catch_bodies {
+                    self.record_part_closures(catch_body, owner);
                 }
             }
             ExpressionKind::Elvis { nullable, fallback } => {
@@ -849,31 +891,51 @@ impl<'a> Graph<'a> {
                 if let Callee::Value(callee) = call.callee {
                     self.expression(callee);
                 }
-                // Assigning an overridable or custom-setter property on `this` (`this.p = { ... }`)
-                // lowers to `p#set(this, { ... })`: recognize the lambda as a candidate part
-                // closure when the setter's declared parameter is a function type (D11).
+                // Assigning an overridable, interface, or custom-setter property on `this`
+                // (`this.p = { ... }`) lowers to `p#set(this, { ... })`: recognize the lambda as a
+                // candidate part closure when the setter's declared parameter is a function type
+                // and the property is not delegated via `by` (D11).
                 if call.has_receiver && call.arguments.len() == 2 {
-                    let is_setter = match &call.callee {
-                        Callee::Function(path) => {
-                            path.name.ends_with(prism_ast::decl::SETTER_SUFFIX)
+                    let setter_name = match &call.callee {
+                        Callee::Function(path)
+                            if path.name.ends_with(prism_ast::decl::SETTER_SUFFIX) =>
+                        {
+                            Some(path.name.as_str())
                         }
-                        Callee::Dispatched(dispatch) => dispatch
-                            .member
-                            .name
-                            .ends_with(prism_ast::decl::SETTER_SUFFIX),
-                        _ => false,
+                        Callee::Dispatched(dispatch)
+                            if dispatch
+                                .member
+                                .name
+                                .ends_with(prism_ast::decl::SETTER_SUFFIX) =>
+                        {
+                            Some(dispatch.member.name.as_str())
+                        }
+                        _ => None,
                     };
-                    if is_setter
-                        && call
+                    if let Some(setter_name) = setter_name {
+                        if call
                             .parameters
                             .get(1)
                             .is_some_and(|(_, declared)| declared.is_function_value())
-                    {
-                        if let (Argument::Written(receiver), Argument::Written(value)) =
-                            (&call.arguments[0], &call.arguments[1])
                         {
-                            if let Some(owner) = self.this_class_local(*receiver) {
-                                self.record_part_closures(*value, owner);
+                            if let (Argument::Written(receiver), Argument::Written(value)) =
+                                (&call.arguments[0], &call.arguments[1])
+                            {
+                                if let Some(owner) = self.this_owner_local(*receiver) {
+                                    let is_external_interface_extension =
+                                        match (&call.callee, &self.body.locals[owner].ty) {
+                                            (
+                                                Callee::Function(path),
+                                                Type::Interface { id, .. },
+                                            ) => path.module != id.module,
+                                            _ => false,
+                                        };
+                                    if !is_external_interface_extension
+                                        && !self.is_delegated_property(owner, setter_name)
+                                    {
+                                        self.record_part_closures(*value, owner);
+                                    }
+                                }
                             }
                         }
                     }
@@ -2682,5 +2744,80 @@ mod timing {
             }
             previous = Some(pass);
         }
+    }
+
+    #[test]
+    fn part_closure_recognition_for_try_interface_and_delegated_properties() {
+        let check_parts = |source: &str| -> Vec<(String, bool)> {
+            let file = prism_parser::parse_source(source).expect("parses");
+            let mut checker = TypeChecker::new(None, "main").with_library_imports();
+            let typed = checker.check_module(&file);
+            assert!(
+                checker.errors.is_empty(),
+                "unexpected errors: {:?}",
+                checker.errors
+            );
+            let mut out = Vec::new();
+            for (_, body) in typed.bodies.iter() {
+                for (_, expr) in body.expressions.iter() {
+                    if let ExpressionKind::Closure { is_part, .. } = expr.kind {
+                        out.push((body.owner.name.clone(), is_part));
+                    }
+                }
+            }
+            out
+        };
+
+        // Delegated property on `this` (`var cb by Del()`) must NOT be marked as a part closure.
+        let delegated = check_parts(
+            "class Del {\n\
+                 var f: () -> Unit = {}\n\
+                 operator fun getValue(thisRef: Any?, p: Any?): () -> Unit = f\n\
+                 operator fun setValue(thisRef: Any?, p: Any?, v: () -> Unit) { f = v }\n\
+             }\n\
+             class Owner {\n\
+                 var n: Int = 0\n\
+                 var cb: () -> Unit by Del()\n\
+                 fun attach() { this.cb = { n += 1 } }\n\
+             }\n",
+        );
+        assert!(
+            delegated
+                .iter()
+                .any(|(name, is_part)| name == "attach" && !is_part),
+            "delegated property setter must not produce a part closure: {delegated:?}"
+        );
+
+        // `try` / `finally` written to `this.p` MUST be marked as a part closure.
+        let try_expr = check_parts(
+            "class Model {\n\
+                 var n: Int = 0\n\
+                 var p: () -> Unit = {}\n\
+                 fun set() {\n\
+                     p = try { ({ n += 1 }) } finally { n += 0 }\n\
+                 }\n\
+             }\n",
+        );
+        assert!(
+            try_expr
+                .iter()
+                .any(|(name, is_part)| name == "set" && *is_part),
+            "try expression tail must be a part closure: {try_expr:?}"
+        );
+
+        // Interface default method writing `this.cb = { ping() }` MUST be a part closure.
+        let iface = check_parts(
+            "interface HasCb {\n\
+                 var cb: () -> Unit\n\
+                 fun ping()\n\
+                 fun install() { this.cb = { ping() } }\n\
+             }\n",
+        );
+        assert!(
+            iface
+                .iter()
+                .any(|(name, is_part)| name == "install" && *is_part),
+            "interface default method setter must produce a part closure: {iface:?}"
+        );
     }
 }

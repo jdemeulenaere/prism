@@ -1,0 +1,21 @@
+import /prism/core
+
+public interface RemoteCb {
+    public var cb: () -> Unit
+    public fun ping()
+
+    public fun install() {
+        this.cb = { ping() }
+    }
+}
+
+public interface SubCb : RemoteCb {
+    public var subCb: () -> Unit
+
+    public fun installSub() {
+        this.subCb = {
+            ping()
+            ping()
+        }
+    }
+}

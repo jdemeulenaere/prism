@@ -1,0 +1,59 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+struct Tag {
+    var text: String
+}
+
+class Model {
+    var n: Int = 0
+    var reordered: (Int, String) -> Int = { delta, suffix ->
+        n += delta + suffix.length
+        n
+    }
+    var withStruct: (Int) -> Int = { x -> x }
+
+    fun attachReordered(prefix: String) {
+        var step = 1
+        // Reference `prefix` and `step` BEFORE `this` so owner capture starts at pos != 0.
+        reordered = { delta, suffix ->
+            val before = prefix.length + step + delta + suffix.length
+            step += 1
+            n += before
+            n
+        }
+    }
+
+    fun attachReorderedStruct(label: String) {
+        val tag = Tag(label)
+        // Reference single-owner struct `tag` BEFORE `this` (generated env drop/equals + pos != 0).
+        withStruct = { delta ->
+            val len = tag.text.length
+            n += len + delta
+            n
+        }
+    }
+}
+
+fun makeParameterized(): (Int, String) -> Int {
+    val m = Model()
+    m.attachReordered("ab" + "cd")
+    return m.reordered
+}
+
+fun main() {
+    val m = Model()
+    println(m.reordered(2, "xyz"))
+    m.attachReordered("ab" + "c")
+    println(m.reordered(1, "de"))
+    println(m.reordered(1, "de"))
+
+    m.attachReorderedStruct("hello" + "!")
+    println(m.withStruct(4))
+    println(m.withStruct == m.withStruct)
+
+    val outside = makeParameterized()
+    println(outside(10, "z"))
+    println(outside(10, "z"))
+}

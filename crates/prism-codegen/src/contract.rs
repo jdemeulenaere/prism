@@ -854,4 +854,33 @@ mod tests {
         assert_eq!(closure("t.id"), closure("t.id + 1"));
         assert_ne!(closure("t.id"), closure("t.count"));
     }
+
+    #[test]
+    fn part_closure_contract_tracks_is_part_flag() {
+        let part_a = closure_contract(&lower_source(
+            "class Model { var n: Int = 0; val bump: () -> Unit = { n += 1 } }\nfun main() {}\n",
+        ));
+        let part_b = closure_contract(&lower_source(
+            "class Model { var n: Int = 0; val bump: () -> Unit = { n += 10 } }\nfun main() {}\n",
+        ));
+        let static_bump = closure_contract(&lower_source(
+            "class Model { var n: Int = 0; val bump: () -> Unit = {} }\nfun main() {}\n",
+        ));
+        // Non-part owning closure capturing `this` with the exact same signature and captures.
+        let non_part = closure_contract(&lower_source(
+            "class Model { var n: Int = 0; fun make(): () -> Unit = { n += 1 } }\nfun main() {}\n",
+        ));
+        assert_eq!(
+            part_a, part_b,
+            "editing a part closure's body keeps its contract"
+        );
+        assert_ne!(
+            part_a, static_bump,
+            "flipping part <-> static changes the closure's contract"
+        );
+        assert_ne!(
+            part_a, non_part,
+            "flipping is_part with identical captures changes the closure's contract"
+        );
+    }
 }

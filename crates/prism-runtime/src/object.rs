@@ -265,6 +265,10 @@ fn frame_closure_retained() -> ! {
 #[inline(always)]
 pub(crate) unsafe fn retain_part_owner(reference: *mut u8) {
     let owner = *reference.cast::<*mut u8>();
+    debug_assert!(
+        prism_object::word::is_reference(owner as u64),
+        "part closure owner must be a heap object reference"
+    );
     let header = ObjectHeader::of(owner);
     (*header).count = (*header).count.wrapping_add(ONE_REFERENCE);
 }
@@ -355,6 +359,10 @@ unsafe extern "C" fn release_part_closure(reference: *mut u8, count: u64) {
         return;
     }
     let owner = *reference.cast::<*mut u8>();
+    debug_assert!(
+        prism_object::word::is_reference(owner as u64),
+        "part closure owner must be a heap object reference"
+    );
     let count = count.wrapping_sub(ONE_REFERENCE);
     (*header).count = count;
     if (count & !PART_BIT) >= ONE_REFERENCE {

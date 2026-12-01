@@ -1,0 +1,28 @@
+// expect: ok
+// run: 102
+import /prism/core/k_property
+
+class CallbackDelegate {
+    var stored: () -> Unit = {}
+
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): () -> Unit = stored
+
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: () -> Unit) {
+        stored = value
+    }
+}
+
+class Owner {
+    var n: Int = 0
+    var cb: () -> Unit by CallbackDelegate()
+
+    fun attach() {
+        this.cb = { n += 1 }
+    }
+}
+
+fun main() {
+    val owner = Owner()
+    owner.attach()
+    owner.cb()
+}

@@ -628,3 +628,127 @@ fn try_exit_protocol_change_splits_slot() {
 
     prism_runtime::clear_stack_limit();
 }
+
+/// D11 of `shared-function-values`: editing a part closure's body repoints its slot in place
+/// so existing instances run the updated body, while flipping a part closure to a static
+/// closure (and back) splits the closure's slot (`body.is_part` in `slot_contract`) so live
+/// instances created before the reload keep their old code safely.
+#[test]
+fn part_closure_reloads_in_place_and_splits_on_part_static_flip() {
+    let _lock = prism_runtime::test_lock();
+    let _role = prism_runtime::unwind::take_role();
+    prism_runtime::start(Vec::new(), true);
+
+    const V1: &str = concat!(
+        "class Model {\n",
+        "    var n: Int = 0\n",
+        "    val bump: () -> Unit = { n += 1 }\n",
+        "}\n",
+        "fun make(): Model = Model()\n",
+        "fun step(m: Model): Int { m.bump(); return m.n }\n",
+        "fun main() {}\n",
+    );
+    let mut program = compile(V1);
+    let closure_symbol = "main::Model#closure0";
+    let slot_v1 = slot_address(&program, closure_symbol);
+
+    // SAFETY: `make` returns an owned `Model` pointer; `step` takes a lent `Model` pointer and returns `Int`.
+    let make = |p: &Program| -> *mut u8 {
+        let f: extern "C" fn() -> *mut u8 =
+            unsafe { std::mem::transmute(p.function_address("main::make").unwrap()) };
+        f()
+    };
+    let step = |p: &Program, m: *mut u8| -> i32 {
+        let f: extern "C" fn(*mut u8) -> i32 =
+            unsafe { std::mem::transmute(p.function_address("main::step").unwrap()) };
+        f(m)
+    };
+
+    let m1 = make(&program);
+    assert_eq!(step(&program, m1), 1);
+
+    // 1. In-place body edit of the part closure: no split, existing `m1` runs the new body.
+    const V2: &str = concat!(
+        "class Model {\n",
+        "    var n: Int = 0\n",
+        "    val bump: () -> Unit = { n += 10 }\n",
+        "}\n",
+        "fun make(): Model = Model()\n",
+        "fun step(m: Model): Int { m.bump(); return m.n }\n",
+        "fun main() {}\n",
+    );
+    let v2 = lowered(V2);
+    let splits_v2 = request_reload(&mut program, &v2, || {});
+    assert!(
+        splits_v2.is_empty(),
+        "in-place part-closure body edit must not split any slot, got {:?}",
+        splits_v2
+    );
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    assert_eq!(slot_address(&program, closure_symbol), slot_v1);
+    assert_eq!(step(&program, m1), 11);
+
+    // 2. Part -> static flip: closure slot splits, existing `m1` still runs V2 (+10) safely,
+    // and newly created `m2` runs the static no-op closure (+0).
+    const V3_STATIC: &str = concat!(
+        "class Model {\n",
+        "    var n: Int = 0\n",
+        "    val bump: () -> Unit = {}\n",
+        "}\n",
+        "fun make(): Model = Model()\n",
+        "fun step(m: Model): Int { m.bump(); return m.n }\n",
+        "fun main() {}\n",
+    );
+    let v3 = lowered(V3_STATIC);
+    let splits_v3 = request_reload(&mut program, &v3, || {});
+    assert!(
+        splits_v3.iter().any(|sym| sym == closure_symbol),
+        "part -> static flip must split {closure_symbol}, got {:?}",
+        splits_v3
+    );
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    let slot_v3 = slot_address(&program, closure_symbol);
+    assert_ne!(slot_v3, slot_v1);
+    assert_eq!(step(&program, m1), 21);
+    let m2 = make(&program);
+    assert_eq!(step(&program, m2), 0);
+
+    // 3. Static -> part flip: splits again, `m1` keeps +10, `m2` keeps +0, new `m3` runs +100.
+    const V4_PART: &str = concat!(
+        "class Model {\n",
+        "    var n: Int = 0\n",
+        "    val bump: () -> Unit = { n += 100 }\n",
+        "}\n",
+        "fun make(): Model = Model()\n",
+        "fun step(m: Model): Int { m.bump(); return m.n }\n",
+        "fun main() {}\n",
+    );
+    let v4 = lowered(V4_PART);
+    let splits_v4 = request_reload(&mut program, &v4, || {});
+    assert!(
+        splits_v4.iter().any(|sym| sym == closure_symbol),
+        "static -> part flip must split {closure_symbol}, got {:?}",
+        splits_v4
+    );
+    assert!(reload::apply_now().is_some());
+    program.live_mut().settle(true);
+    assert_eq!(step(&program, m1), 31);
+    assert_eq!(step(&program, m2), 0);
+    let m3 = make(&program);
+    assert_eq!(step(&program, m3), 100);
+
+    // Release all three instances cleanly and assert zero leaks.
+    unsafe {
+        prism_runtime::prism_rt_object_release(m1);
+        prism_runtime::prism_rt_object_release(m2);
+        prism_runtime::prism_rt_object_release(m3);
+    }
+    assert_eq!(
+        prism_runtime::finish(),
+        0,
+        "all instances across part/static reloads must free cleanly"
+    );
+    prism_runtime::clear_stack_limit();
+}

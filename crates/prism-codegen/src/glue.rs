@@ -979,14 +979,16 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
         match function {
             EnvironmentFunction::Equals => {
                 let addresses = parameters.clone();
+                let is_part = lowering.context.file.bodies[body].is_part;
                 let mut all = lowering.builder.ins().iconst(types::I8, 1);
-                for field in &layout.captures {
+                for (index, field) in layout.captures.iter().enumerate() {
                     let left = lowering.add(addresses[0], field.offset);
                     let right = lowering.add(addresses[1], field.offset);
-                    // A pointer capture, object/cell share (nullable or not), or array is compared
-                    // by its address/identity, never invoking user `equals` (D8 of
-                    // `shared-function-values`).
+                    // A pointer capture, part-closure owner, object/cell share (nullable or not),
+                    // or array is compared by its address/identity, never invoking user `equals`
+                    // (D8 and D11 of `shared-function-values`).
                     if !field.owned
+                        || (is_part && index == 0)
                         || matches!(field.ty, Type::Rc(_))
                         || matches!(
                             &field.ty,
