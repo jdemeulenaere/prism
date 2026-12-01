@@ -1,0 +1,26 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+inline fun helper(g: () -> Int): Int = g()
+inline fun helperOpt(g: (() -> Int)?): Int = if (g != null) g() else 0
+
+inline fun evil(f: () -> Int, x: Int = helper(f)): Int = x
+inline fun d3(f: (() -> Int)?, x: Int = helperOpt(f)): Int = x
+inline fun d4(f: (() -> Int)?, x: Int = if (f != null) helper(f) else -1): Int = x
+
+fun main() {
+    var count = 9
+    println(evil({ count += 1; count }))
+    println(d3({ count += 1; count }))
+    println(d3(null))
+    println(d4({ count += 1; count }))
+    println(d4(null))
+    println(count)
+
+    val prefix = "he" + "llo"
+    val owning: () -> Int = { prefix.length }
+    println(evil(owning))
+    println(d3(owning))
+    println(d4(owning))
+}

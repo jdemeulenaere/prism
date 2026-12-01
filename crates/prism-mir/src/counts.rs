@@ -6063,6 +6063,20 @@ fn check_lent(file: &MirFile, body: &Body, recorded: Option<&[bool]>) -> Vec<Str
     violations
 }
 
+/// Whether `place` reads directly from a local holding a borrowing closure or inline parameter:
+/// without `Deref`, or through `Deref` (and optional `Payload`) of an inline parameter in a
+/// default-argument generator (where earlier parameters arrive as `&Fn`).
+pub fn is_direct_borrowing_place(body: &Body, place: &Place) -> bool {
+    if !place.projections.contains(&Projection::Deref) {
+        return true;
+    }
+    body.locals[place.local].is_inline_parameter
+        && matches!(
+            place.projections.as_slice(),
+            [Projection::Deref] | [Projection::Deref, Projection::Payload]
+        )
+}
+
 /// Computes the transitive set of locals in `body` that may hold a borrowing closure:
 /// every local written a `ClosurePlace::Borrowing` closure, every inline parameter argument
 /// (`decl.is_inline_parameter`), and every non-return local that receives one through a
@@ -6076,12 +6090,12 @@ pub fn borrowing_function_locals(
     body: &Body,
     closure_locals: &[FrameClosureKind],
 ) -> Vec<bool> {
-    // Fast path: check whether the body has any function-typed local at all.
+    // Fast path: check whether the body has any function-typed or inline-parameter local at all.
     let has_fn = !closure_locals.is_empty()
         || body
             .locals
             .iter()
-            .any(|(_, decl)| decl.ty.is_function_value());
+            .any(|(_, decl)| decl.ty.is_function_value() || decl.is_inline_parameter);
     if !has_fn {
         return Vec::new();
     }
@@ -6133,11 +6147,11 @@ pub fn borrowing_function_locals(
                 continue;
             }
             let source = match &**rvalue {
-                Rvalue::Share(of) if !of.projections.contains(&Projection::Deref) => Some(of.local),
+                Rvalue::Share(of) if is_direct_borrowing_place(body, of) => Some(of.local),
                 Rvalue::Use(operand) | Rvalue::Subtype(operand) | Rvalue::WrapNullable(operand) => {
                     operand
                         .place()
-                        .filter(|of| !of.projections.contains(&Projection::Deref))
+                        .filter(|of| is_direct_borrowing_place(body, of))
                         .map(|of| of.local)
                 }
                 _ => None,
@@ -6294,7 +6308,7 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
     let has_fn = body
         .locals
         .iter()
-        .any(|(_, declaration)| declaration.ty.is_function_value());
+        .any(|(_, declaration)| declaration.ty.is_function_value() || declaration.is_inline_parameter);
     if !has_fn {
         return Vec::new();
     }
@@ -6318,9 +6332,8 @@ pub(crate) fn check_function_values(file: &MirFile, body: &Body) -> Vec<String> 
             .copied()
             .unwrap_or(false)
     };
-    let direct_local = |place: &Place| -> Option<LocalId> {
-        (!place.projections.contains(&Projection::Deref)).then_some(place.local)
-    };
+    let direct_local =
+        |place: &Place| -> Option<LocalId> { is_direct_borrowing_place(body, place).then_some(place.local) };
     let is_unpromoted_fn = |local: LocalId| is_lent_or_framed_fn(local) || is_borrowing(local);
 
     let mut violations = Vec::new();

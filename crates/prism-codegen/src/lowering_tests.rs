@@ -2753,3 +2753,30 @@ fun run(seed: Int): Int {
     let run: IntToInt = function(&program, "main::run");
     assert_eq!(checked(|| assert_eq!(run(10), 42)), 0);
 }
+
+/// Regression for Finding #2 (`shared-function-values` Group 4): forwarding an inline parameter
+/// (non-nullable or nullable, whole or narrowed) inside a default-argument generator must not
+/// promote a borrowing closure and must allocate nothing.
+#[test]
+fn inline_default_argument_forwarding_allocates_nothing() {
+    let source = "\
+inline fun helper(g: () -> Int): Int = g()
+inline fun helperOpt(g: (() -> Int)?): Int = if (g != null) g() else 0
+inline fun evil(f: () -> Int, x: Int = helper(f)): Int = x
+inline fun d3(f: (() -> Int)?, x: Int = helperOpt(f)): Int = x
+inline fun d4(f: (() -> Int)?, x: Int = if (f != null) helper(f) else 0): Int = x
+fun run(seed: Int): Int {
+    var n = seed
+    val a = evil({ n += 1; n })
+    val b = d3({ n += 1; n })
+    val c = d3(null)
+    val d = d4({ n += 1; n })
+    val e = d4(null)
+    return a + b + c + d + e
+}
+";
+    let program = compile(source);
+    let run: IntToInt = function(&program, "main::run");
+    // seed=9 -> a=10, b=11, c=0, d=12, e=0 -> total 33
+    assert_eq!(checked(|| assert_eq!(run(9), 33)), 0);
+}

@@ -2550,7 +2550,7 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         matches!(
             self.body.locals[dest_local].kind,
             LocalKind::User | LocalKind::Temporary
-        ) && !source.projections.contains(&Projection::Deref)
+        ) && prism_mir::counts::is_direct_borrowing_place(self.body, source)
             && self.counts.is_borrowing_local(source.local)
     }
 
