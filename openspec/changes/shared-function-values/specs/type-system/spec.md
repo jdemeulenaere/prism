@@ -21,13 +21,44 @@ A function type MUST have a word form: it MUST be assignable to `Any` and `Any?`
 - **THEN** the type checker emits `E4002` at `===`, with help writing `a == b`
 
 ### Requirement: A Function Type Over a Class's Type Parameter Is Called in Its Word Form
-A member of a generic class MAY have a function type over the class's type parameter (`class Button<T>(val onClick: (T) -> Unit)`). A lambda written where such a type is expected MUST be compiled to take words; a function value of a typed form given there MUST be wrapped in an adapter, so that one compiled body of the class calls either.
+A member of a generic class or interface MAY have a function type over its type parameter (`class Button<T>(val onClick: (T) -> Unit)`). A lambda written where such a type is expected MUST compile directly in that word form, direct calls MUST invoke it in place without an adapter, and a function value crossing between differing calling forms MUST be wrapped in a shared adapter closure (one body per calling-form pair, preserving `null` and checking unboxes).
 
 #### Scenario: A generic class holding a callback
 - **WHEN** `class Button<T>(val item: T, val onClick: (T) -> Unit) { fun click() { onClick(item) } }` is declared and `fun main() { Button(41) { n -> println(n + 1) }.click() }` runs
 - **THEN** it prints `42`
 
 ## MODIFIED Requirements
+
+### Requirement: Function Values Convert Only Without Changing Representation
+A function value MUST convert to another function type only when parameters and result are equal or convert by `&mut T` to `&T` (also inside a nullable or function type), or when crossing a generic class/interface word-form boundary (adapted per D13), and compose flags are equal; otherwise its site's mismatch code (`E4002`, `E4004`, `E4005`) MUST be reported, with help suggesting a calling closure. A named function or variant constructor MAY convert its non-function parameters and result through any step.
+
+#### Scenario: Converting a function value through a nullable parameter
+- **WHEN** `fun show(n: Int?) {}` and `fun each(f: (Int) -> Unit) { f(1) }` are declared, and a body runs `val g: (Int?) -> Unit = show; each(g)`
+- **THEN** the type checker emits `E4004` at `g` in `each(g)`, with help suggesting `{ x -> g(x) }`
+
+#### Scenario: Converting a function value to a nullable result
+- **WHEN** a body runs `val k = { 2 }; val m: () -> Int? = k`
+- **THEN** the type checker emits `E4002` at `k` in the second declaration
+
+#### Scenario: Branches joining function values of different representations
+- **WHEN** `fun show(n: Int?) {}` and `fun count(n: Int) {}` are declared, and a body runs `val g: (Int?) -> Unit = show; val h = if (c) g else count` for a `Bool` `c`
+- **THEN** the type checker emits `E4002` at `g`, since the branches join to `(Int) -> Unit`
+
+#### Scenario: Named functions and closure literals still convert
+- **WHEN** `fun show(n: Int?) {}`, `fun each(f: (Int) -> Unit) { f(1) }` and `fun pick(f: () -> Int?): Int? = f()` are declared, and a body runs `each(show)`, `val h: (Int) -> Unit = show` and `pick { 1 }`
+- **THEN** the file passes `prism check`
+
+#### Scenario: A named function's function-typed parameter converts as a value
+- **WHEN** `fun each(f: (Int) -> Unit) { f(1) }` and `fun all(g: ((Int?) -> Unit) -> Unit) {}` are declared, and a body runs `all(each)`
+- **THEN** the type checker emits `E4004` at `each`, because its parameter of type `(Int) -> Unit` would have to receive a `(Int?) -> Unit`
+
+#### Scenario: A mutable reference parameter accepts a shared one
+- **WHEN** `fun read(r: &Int): Int = r` is declared, and a body runs `val f: (&Int) -> Int = read; val g: (&mut Int) -> Int = f`
+- **THEN** the file passes `prism check`
+
+#### Scenario: A function value lent to a reference parameter
+- **WHEN** `fun call(f: &(() -> Int)): Int = f()` is parsed
+- **THEN** the parser emits `E2001`, because function values are shared and written without `&`
 
 ### Requirement: Types Without a Word Form Do Not Convert to Any
 A struct, an enum, a `List<T>`, a `Heap<T>`, `Unit`, a reference or a type parameter that is not a word MUST NOT be assignable to `Any` or `Any?`: the mismatch code of its site (`E4002`, `E4004`, `E4005`) MUST be reported, with help saying that a value of the type is not an object yet and can be shared with `Rc(...)`, or, for a reference or a type parameter, that it has no such form. A function type has a word form.

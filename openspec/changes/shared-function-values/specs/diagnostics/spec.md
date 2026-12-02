@@ -40,8 +40,9 @@ No code is added, retired or reassigned.
 | `E4028` | Narrowed to a `var` captured by an owning lambda, assigned after its declaration, whose type has no word form (or a non-`Copy`, non-shared binding not owned by its builder); the help names a class. |
 | `E4037` | Gains an owning lambda that captures a reference or a place a reference lends; loses the captures of closures the composition keeps, which are owning lambdas like the others. |
 | `E4039` | "a function type" leaves its list of types that cannot be tested (`is`/`as`/`as?`). |
-| `E4044` | A data class property of function type leaves its rules. |
+| `E4044` | A data class property of function type and a class/interface member with a function type over the declaration's type parameter (`(T) -> Unit`, `((T) -> R)?`, nested function types) leave its rules; function receivers over `T`, `(&T) -> Unit`, and `List<(T) -> Unit>` stay rejected. |
 | `E4048` | "a function type" leaves its list. |
+| `E4049` | Function types over a class/interface type parameter flip variance in parameter/receiver positions (`in`) and preserve it in return position (`out`). |
 | `E5001`, `E4017`, `E5005` | No longer name a function value. |
 | `E5006`, `E5008` | `Modifier` leaves the keeper examples (now a shared `data class`). |
 | `E5007` | Reworded: an inline parameter (a function-typed parameter of an `inline fun` that is neither `noinline` nor `crossinline`) used otherwise than by calling it or passing it as the argument of an inline parameter. Kotlin's wording ("illegal usage of inline parameter"), and help naming `noinline`. Its former cases (a closure owning a reference, an unmarked parameter that escapes, a `Modifier` stored) are gone or are `E4037`. |

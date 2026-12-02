@@ -55,12 +55,12 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 ## 8. Function types over type parameters
 
-- [ ] 8.1 A lambda compiled in the form its expected type calls (D13); `class Button<T>(val onClick: (T) -> Unit)` accepted (`generic-classes` D5's rejection removed)
-- [ ] 8.2 The adapter closure for a typed function value in a generic position, one body per function type
-- [ ] 8.3 Cases against Kotlin twins: `Int`, `Long`, `String` and class type arguments, a function stored typed and passed generic
+- [x] 8.1 A lambda compiled in the form its expected type calls (D13); `class Button<T>(val onClick: (T) -> Unit)` accepted (`generic-classes` D5's rejection removed)
+- [x] 8.2 The adapter closure for a typed function value in a generic position, one body per function type
+- [x] 8.3 Cases against Kotlin twins: `Int`, `Long`, `String` and class type arguments, a function stored typed and passed generic
 
 ## 9. Measurements and documents
 
-- [ ] 9.1 D14's table completed in `design.md` on a quiet machine; each miss with its cause
-- [ ] 9.2 `docs/design/memory-model.md` (function values are one word), the guide's section on lambdas, `AGENTS.md` §3's index lines, `ROADMAP.md`'s entries that this packet closes
+- [x] 9.1 D14's table completed in `design.md` on a quiet machine; each miss with its cause
+- [x] 9.2 `docs/design/memory-model.md` (function values are one word), the guide's section on lambdas, `AGENTS.md` §3's index lines, `ROADMAP.md`'s entries that this packet closes
 - [ ] 9.3 A fresh reviewer attacks the seven points of `design.md`; then archive
