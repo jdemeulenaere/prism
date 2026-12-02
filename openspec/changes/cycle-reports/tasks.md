@@ -15,8 +15,8 @@ Each group is one commit or a few, green on its own, and ends with `app_frame_ti
 - [x] 3.2 The lines of D3, the help's choice of property, each cycle once
 
 ## 4. The session
-- [ ] 4.1 The idle trigger and the on-demand line (D2) in `prism run --watch` and checked runs of apps; no pass without activity
+- [x] 4.1 The idle trigger and the on-demand line (D2) in `prism run --watch` and checked runs of apps; no pass without activity
 
 ## 5. The study's shapes
-- [ ] 5.1 A parent link, a callback in a state held by its owner, two models that name each other: session fixtures that print the cycle after the screen closes, and print nothing once `@Weak` is written
-- [ ] 5.2 D5's table in `design.md`; the guide's page on cycles
+- [x] 5.1 A parent link, a callback in a state held by its owner, two models that name each other: session fixtures that print the cycle after the screen closes, and print nothing once broken (cleared-link control fixtures now; `@Weak` negative assertions follow when `weak-references` lands)
+- [x] 5.2 D5's table in `design.md`; the guide's page on cycles (`docs/guide/cycles.md`, linked from `docs/guide/prism-for-kotlin-developers.md`)
