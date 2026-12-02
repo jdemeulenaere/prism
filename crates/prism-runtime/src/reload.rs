@@ -127,6 +127,10 @@ static POLICY: Mutex<Policy> = Mutex::new(Policy {
 /// Whether a reload is pending under [`ReloadPolicy::AtNextCall`], read when a run sets its stack
 /// limit so that an interrupt raised before is raised again.
 static INTERRUPT_PENDING: AtomicBool = AtomicBool::new(false);
+/// Lock-free mirror of `POLICY.policy == ReloadPolicy::AtReloadPoints`, read on the tracked
+/// allocation slow path so live-object doubling never triggers mid-frame in a UI app (D2 of
+/// `cycle-reports`).
+static AT_RELOAD_POINTS: AtomicBool = AtomicBool::new(false);
 
 fn pending() -> MutexGuard<'static, Option<PendingReload>> {
     PENDING
@@ -226,6 +230,9 @@ pub fn apply_pending() -> Option<AppliedReload> {
     let restart = reload.restart;
     let applied = (reload.apply)();
     instruction_barrier();
+    if !restart && crate::allocation::is_tracking_objects() {
+        crate::object::record_object_activity();
+    }
     let hook = *APPLIED_HOOK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -275,6 +282,7 @@ pub fn defer_to_reload_points(wake: fn()) {
     let mut policy = policy();
     policy.policy = ReloadPolicy::AtReloadPoints;
     policy.wake = Some(wake);
+    AT_RELOAD_POINTS.store(true, Ordering::Release);
 }
 
 /// Applies reloads at the program's next call again, the default. A reload still pending is
@@ -285,11 +293,38 @@ pub fn apply_at_next_call() {
         let mut policy = policy();
         policy.policy = ReloadPolicy::AtNextCall;
         policy.wake = None;
+        AT_RELOAD_POINTS.store(false, Ordering::Release);
     }
     // Taken after the policy changed: a request between the two interrupts by itself.
     if pending().is_some() {
         INTERRUPT_PENDING.store(true, Ordering::SeqCst);
         crate::stack::interrupt();
+    }
+}
+
+/// Whether reloads are currently deferred to a frame loop's reload points (lock-free).
+#[inline(always)]
+pub(crate) fn is_at_reload_points() -> bool {
+    AT_RELOAD_POINTS.load(Ordering::Relaxed)
+}
+
+/// Wakes the program thread to run an on-demand cycle check (D2 of `cycle-reports`): interrupts
+/// the next function entry under [`ReloadPolicy::AtNextCall`], or calls the frame loop's wake-up
+/// function under [`ReloadPolicy::AtReloadPoints`].
+pub(crate) fn wake_for_cycle_check() {
+    let (policy, wake) = {
+        let policy = policy();
+        (policy.policy, policy.wake)
+    };
+    match policy {
+        ReloadPolicy::AtNextCall => {
+            crate::stack::interrupt();
+        }
+        ReloadPolicy::AtReloadPoints => {
+            if let Some(wake) = wake {
+                wake();
+            }
+        }
     }
 }
 

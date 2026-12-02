@@ -107,7 +107,11 @@ pub enum ScriptCommand {
     /// `pause <milliseconds>`: the program thread sleeps, outside every frame (D15 of
     /// `strong-skipping`).
     Pause(u64),
+    /// `dump`, `dump tree`, `dump draw` and `dump recompositions`.
     Dump(DumpKind),
+    /// `cycles`: runs an on-demand cycle-analysis pass on the program thread and writes any
+    /// newly unreachable reference cycles to stderr (D2 of `cycle-reports`).
+    Cycles,
     /// One group of consecutive `edit` lines, applied as one reload.
     Edit(Vec<ScriptedEdit>),
     /// `wait reload`: waits for a reload from the session's file watcher.
@@ -331,6 +335,10 @@ fn command(tokens: &[Token], context: &ScriptContext) -> Result<ScriptCommand, S
             at_most(1)?;
             ScriptCommand::Dump(kind)
         }
+        "cycles" => {
+            at_most(0)?;
+            ScriptCommand::Cycles
+        }
         "edit" => {
             if !context.watching {
                 return Err("the edit command needs --watch".to_string());
@@ -449,7 +457,7 @@ mod tests {
                 "click \"+\"\nclick \"item\" 2\nclick 10 -5\npress \"a\"\npress 1 2\n\
                  release \"a\" 3\nrelease 3 4\ntype \"ab\"\nkey backspace\nkey enter\n\
                  resize 200 100\nframe\ndump\ndump tree\ndump draw\npause 100\n\
-                 dump recompositions\n"
+                 dump recompositions\ncycles\n"
             ),
             [
                 ScriptCommand::Click(text("+", 1)),
@@ -469,6 +477,7 @@ mod tests {
                 ScriptCommand::Dump(DumpKind::Draw),
                 ScriptCommand::Pause(100),
                 ScriptCommand::Dump(DumpKind::Recompositions),
+                ScriptCommand::Cycles,
             ]
         );
     }
@@ -590,6 +599,7 @@ mod tests {
             "1: expected a number of milliseconds after 'pause'"
         );
         assert_eq!(error("pause 5 6"), "1: unexpected '6' after 'pause'");
+        assert_eq!(error("cycles now"), "1: unexpected 'now' after 'cycles'");
         assert_eq!(
             error("edit main.prism main.prism.v2"),
             "1: the edit command needs --watch"

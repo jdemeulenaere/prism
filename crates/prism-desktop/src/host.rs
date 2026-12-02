@@ -33,9 +33,9 @@ use prism_ui::draw::DisplayList;
 use prism_ui::host::{Host, HostEvent};
 use prism_ui::text::TextMeasurer;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What the main thread sends the program thread.
 #[derive(Debug, Clone, PartialEq)]
@@ -319,6 +319,23 @@ impl Host for WindowHost {
         self.receive(message)
     }
 
+    fn next_event_timeout(&mut self, timeout: Duration) -> Option<HostEvent> {
+        let message = match self.input.try_recv() {
+            Ok(message) => message,
+            Err(TryRecvError::Disconnected) => return None,
+            Err(TryRecvError::Empty) if self.frame_due => {
+                self.frame_due = false;
+                return Some(HostEvent::Frame);
+            }
+            Err(TryRecvError::Empty) => match self.input.recv_timeout(timeout) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => return Some(HostEvent::Idle),
+                Err(RecvTimeoutError::Disconnected) => return None,
+            },
+        };
+        self.receive(message)
+    }
+
     fn present(&mut self, list: &DisplayList) {
         if self.mailbox.put_stamped(list, self.first_input.take()) {
             self.sink.frame_ready();
@@ -560,5 +577,46 @@ pub(crate) mod tests {
             "nothing new: present the last pixels again"
         );
         assert_eq!(current.commands, third.commands);
+    }
+
+    /// D2 of `cycle-reports`: `WindowHost::next_event_timeout` returns `HostEvent::Frame` when a
+    /// frame is due, returns `HostEvent::Idle` after the timeout when empty, and wakes at once on
+    /// input or `Wake`.
+    #[test]
+    fn next_event_timeout_returns_idle_only_when_empty_and_no_frame_due() {
+        let _lock = crate::test_lock();
+        let (mut host, endpoint, _) = host((40, 30));
+        assert_eq!(
+            host.next_event_timeout(Duration::from_millis(50)),
+            Some(HostEvent::Frame),
+            "first frame is immediate"
+        );
+        let started = Instant::now();
+        assert_eq!(
+            host.next_event_timeout(Duration::from_millis(30)),
+            Some(HostEvent::Idle),
+            "idle after timeout"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(20));
+        input(&endpoint, HostEvent::Press(1, 2));
+        assert_eq!(
+            host.next_event_timeout(Duration::from_secs(5)),
+            Some(HostEvent::Press(1, 2))
+        );
+        assert_eq!(
+            host.next_event_timeout(Duration::from_secs(5)),
+            Some(HostEvent::Frame)
+        );
+        WindowHost::wake();
+        assert_eq!(
+            host.next_event_timeout(Duration::from_secs(5)),
+            Some(HostEvent::Wake)
+        );
+        assert_eq!(
+            host.next_event_timeout(Duration::from_secs(5)),
+            Some(HostEvent::Frame)
+        );
+        endpoint.input.send(WindowMessage::Close).unwrap();
+        assert_eq!(host.next_event_timeout(Duration::from_secs(5)), None);
     }
 }

@@ -182,32 +182,52 @@ fun main() {
     );
 }
 
-/// Runs a `.prism` source in-process with `track_objects = true, check_allocations = false`
-/// (matching `--watch`) and returns `(first_cycle_report, second_cycle_report)` from
-/// `prism_runtime::report_new_cycles()`.
+/// Extracts every 3-line D3 `cycle:` report block from `stderr`.
+fn extract_cycle_blocks(stderr: &str) -> Vec<String> {
+    let lines: Vec<&str> = stderr.lines().collect();
+    let mut blocks = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].starts_with("cycle: ") {
+            let end = (i + 3).min(lines.len());
+            blocks.push(lines[i..end].join("\n"));
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    blocks
+}
+
+/// Runs a `.prism` source under `prism run --watch --edits <edits>` (where `<edits>` asks for
+/// an on-demand `after exit: cycles` check after `main` returns) and returns the first and
+/// (if erroneously duplicated) second `cycle:` report blocks from stderr.
 fn run_and_report_cycles(source: &str) -> (Option<String>, Option<String>) {
     let dir = temp_dir("d3-run");
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
     let main = dir.join("main.prism");
+    let edits = dir.join("edits");
     fs::write(&main, source).expect("write main.prism");
-    let options = prism_cli::RunOptions {
-        check_allocations: false,
-        track_objects: true,
-        ..prism_cli::RunOptions::default()
-    };
-    let compiled = prism_cli::prepare_run(&main, &options).expect("prepare_run");
-    let status = prism_cli::start_run(&compiled, &options, |_, _| {})
-        .expect("start_run")
-        .join()
-        .expect("join");
-    assert_eq!(status, 0);
-    let first = prism_runtime::report_new_cycles();
-    let second = prism_runtime::report_new_cycles();
-    // Clear tracked objects before dropping `compiled` so no live pointers
-    // reference unmapped JIT descriptors.
-    prism_runtime::start(Vec::new(), false);
-    drop(compiled);
+    fs::write(&edits, "after exit: cycles\n").expect("write edits");
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args(["run", "--watch", "--edits", "edits", "main.prism"])
+        .output()
+        .expect("run prism --watch");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "watch run should exit 0:\n{}",
+        stderr
+    );
+    let blocks = extract_cycle_blocks(&stderr);
     let _ = fs::remove_dir_all(&dir);
-    (first, second)
+    (blocks.first().cloned(), blocks.get(1).cloned())
 }
 
 /// Task 3.2 (D3): Verifies live/session cycle formatting, `.property` paths, retained bytes,
@@ -695,6 +715,564 @@ fun main() {
         e4.contains("  reused "),
         "subsequent plain run must still reuse its separate metadata-off unit:\n{}",
         e4
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+const PARENT_LINK_APP: &str = r#"
+import /prism/collections/mutable_list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+class Comment(val body: String, val parent: Comment? = null) {
+    val replies: MutableList<Comment> = mutableListOf()
+}
+
+@Composable
+fun ThreadScreen() {
+    val root = remember {
+        val comment = Comment("hello")
+        val reply = Comment("reply", comment)
+        comment.replies.add(reply)
+        comment
+    }
+    Text(root.body)
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            ThreadScreen()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("Thread", 400, 300) { App() }
+}
+"#;
+
+/// Task 4.1 (D2 & D5): A checked headless app runs EXACTLY ONE idle cycle pass during the first
+/// `pause 600` after closing the screen, ZERO passes during a second `pause 600` with no activity
+/// in between, prints the `cycle:` block once, and leaves the cycle objects allocated.
+#[test]
+fn d2_headless_app_idle_trigger_fires_once_and_not_on_second_pause() {
+    let _lock = prism_runtime::test_lock();
+    let dir = temp_dir("d2-idle-once");
+    let main = dir.join("main.prism");
+    let events = dir.join("events");
+    fs::write(&main, PARENT_LINK_APP).expect("write main.prism");
+    fs::write(
+        &events,
+        "frame\nclick \"Close\"\nframe\npause 600\npause 600\n",
+    )
+    .expect("write events");
+
+    // 1. In-process run with `check_allocations = true`: `object_report()` runs at exit (not
+    // `report_new_cycles()`), so `cycle_pass_count()` measures ONLY idle/on-demand passes!
+    let commands = prism_cli::read_event_script(&events, false).expect("parse events");
+    let options = prism_cli::RunOptions {
+        check_allocations: true,
+        track_objects: false,
+        headless: Some(prism_cli::HeadlessOptions {
+            size: None,
+            commands,
+        }),
+        ..prism_cli::RunOptions::default()
+    };
+    let compiled = prism_cli::prepare_run(&main, &options).expect("prepare_run");
+    let status = prism_cli::start_run(&compiled, &options, |_, _| {})
+        .expect("start_run")
+        .join()
+        .expect("join");
+    assert_eq!(status, 102, "objects must remain allocated at exit");
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        1,
+        "first pause 600 must run 1 pass; second pause 600 without activity must run 0 passes"
+    );
+    prism_runtime::clear_tracked_objects();
+    drop(compiled);
+
+    // 2. Subprocess run with `--watch --edits empty`: stderr must have EXACTLY ONE `cycle:` block.
+    let edits = dir.join("edits");
+    fs::write(&edits, "").expect("write edits");
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args([
+            "run",
+            "--watch",
+            "--edits",
+            "edits",
+            "--headless",
+            "--events",
+            "events",
+            "main.prism",
+        ])
+        .output()
+        .expect("run prism --watch");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr);
+    let blocks = extract_cycle_blocks(&stderr);
+    assert_eq!(
+        blocks.len(),
+        1,
+        "watch session must report the cycle once, not on second pause or exit:\n{}",
+        stderr
+    );
+    assert!(
+        blocks[0].contains(".replies ->")
+            && blocks[0].contains(".parent ->")
+            && blocks[0].contains("'parent' of 'main::Comment'")
+            && blocks[0].contains("'@Weak'"),
+        "unexpected cycle report:\n{}",
+        blocks[0]
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Task 4.1 (D2): In a non-UI program without `runApp`, the live-object doubling trigger fires
+/// mid-run at a safe function-entry point once live objects cross the doubling threshold, and
+/// deduplicates cleanly at exit.
+#[test]
+fn d2_non_ui_doubling_trigger_reports_mid_run_before_exit() {
+    let _lock = prism_runtime::test_lock();
+    let dir = temp_dir("d2-doubling");
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
+    let main = dir.join("main.prism");
+    let edits = dir.join("edits");
+    fs::write(
+        &main,
+        r#"
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Node {
+    var next: Node? = null
+}
+
+class Leaf(val n: Int)
+
+fun makePair() {
+    val a = Node()
+    val b = Node()
+    a.next = b
+    b.next = a
+}
+
+fun main() {
+    makePair()
+    val live: MutableList<Leaf> = mutableListOf()
+    var i = 0
+    while (i < 1100) {
+        live.add(Leaf(i))
+        i += 1
+    }
+    println(live.size)
+}
+"#,
+    )
+    .expect("write main.prism");
+    fs::write(&edits, "").expect("write edits");
+
+    // 1. In-process with `check_allocations = true`: `finish()` calls `object_report()` (never
+    // `report_new_cycles()`), so `cycle_pass_count() >= 1` proves doubling fired mid-run!
+    let options = prism_cli::RunOptions {
+        check_allocations: true,
+        track_objects: false,
+        ..prism_cli::RunOptions::default()
+    };
+    let compiled = prism_cli::prepare_run(&main, &options).expect("prepare_run");
+    let status = prism_cli::start_run(&compiled, &options, |_, _| {})
+        .expect("start_run")
+        .join()
+        .expect("join");
+    assert_eq!(status, 102);
+    assert!(
+        prism_runtime::cycle_pass_count() >= 1,
+        "live-object doubling must trigger a mid-run cycle pass in non-UI programs (got {})",
+        prism_runtime::cycle_pass_count()
+    );
+    prism_runtime::clear_tracked_objects();
+    drop(compiled);
+
+    // 2. Subprocess with `--watch --edits empty`: the single unreachable cycle is reported once
+    // when live objects cross 1,024, none of the 1,100 live `Leaf` objects are falsely reported,
+    // and exit does not duplicate the report.
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args(["run", "--watch", "--edits", "edits", "main.prism"])
+        .output()
+        .expect("run prism --watch");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr);
+    assert_eq!(stdout, "1100\n");
+    let blocks = extract_cycle_blocks(&stderr);
+    assert_eq!(
+        blocks.len(),
+        1,
+        "the single unreachable cycle must be reported once across doubling + exit (got {}):\n{}",
+        blocks.len(),
+        stderr
+    );
+    assert!(
+        blocks[0].contains(".next -> main::Node (")
+            && blocks[0].contains("'next' of 'main::Node'")
+            && !blocks[0].contains("Leaf"),
+        "unexpected block:\n{}",
+        blocks[0]
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Task 4.1 (D2): In an interactive `prism run --watch` session, typing `cycles` on stdin while
+/// the app is blocked in `wait reload` immediately reports newly unreachable cycles on stderr
+/// without waiting for the 500 ms idle timer, ignores a duplicate `cycles` line, and survives a
+/// live body reload with no crash and no double-reporting.
+#[test]
+fn d2_watch_stdin_on_demand_cycles_and_body_reload() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let dir = temp_dir("d2-stdin");
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
+    let main = dir.join("main.prism");
+    let events = dir.join("events");
+    let source = r#"
+import /prism/collections/mutable_list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+class Comment(val body: String, val parent: Comment? = null) {
+    val replies: MutableList<Comment> = mutableListOf()
+}
+
+fun closeLabel(): String = "Close"
+
+@Composable
+fun ThreadScreen() {
+    val root = remember {
+        val comment = Comment("hello")
+        val reply = Comment("reply", comment)
+        comment.replies.add(reply)
+        comment
+    }
+    Text(root.body)
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            ThreadScreen()
+        }
+        Button(onClick = {
+            open = false
+            println("closed")
+        }) { Text(closeLabel()) }
+    }
+}
+
+fun main() {
+    runApp("Thread", 400, 300) { App() }
+}
+"#;
+    fs::write(&main, source).expect("write main.prism");
+    fs::write(
+        &events,
+        "frame\nclick \"Close\"\nframe\nwait reload\nframe\n",
+    )
+    .expect("write events");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args([
+            "run",
+            "--watch",
+            "--headless",
+            "--events",
+            "events",
+            "main.prism",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn prism --watch");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let stderr = child.stderr.take().expect("stderr");
+
+    let (out_tx, out_rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = out_tx.send(line);
+        }
+    });
+    let (err_tx, err_rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let _ = err_tx.send(line);
+        }
+    });
+
+    // Wait until the click ran and printed `"closed"`.
+    let line = out_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("wait for closed stdout");
+    assert_eq!(line, "closed");
+
+    // Immediately send `cycles` on stdin (on-demand line, D2).
+    writeln!(stdin, "cycles").expect("write cycles");
+    stdin.flush().expect("flush stdin");
+
+    let mut seen_err = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(line) = err_rx.recv_timeout(Duration::from_millis(50)) {
+            seen_err.push(line);
+            if seen_err.iter().any(|l| l.contains("= help:")) {
+                break;
+            }
+        }
+    }
+    let first_err = seen_err.join("\n");
+    assert!(
+        first_err.contains("cycle: 4 objects")
+            && first_err.contains(".parent ->")
+            && first_err.contains("'parent' of 'main::Comment'"),
+        "on-demand `cycles` must report the cycle immediately:\n{}",
+        first_err
+    );
+
+    // Send `cycles` a second time, then apply a live body swap on disk so `wait reload` resumes
+    // and the app finishes cleanly.
+    writeln!(stdin, "cycles").expect("write second cycles");
+    stdin.flush().expect("flush stdin");
+    std::thread::sleep(Duration::from_millis(50));
+    fs::write(&main, source.replace("\"Close\"", "\"Done\"")).expect("save body edit");
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if let Ok(line) = err_rx.recv_timeout(Duration::from_millis(50)) {
+            seen_err.push(line);
+            if seen_err
+                .iter()
+                .any(|l| l.contains("watch: main returned with status 0"))
+            {
+                break;
+            }
+        }
+    }
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    let all_err = seen_err.join("\n");
+    assert!(
+        all_err.contains("reload: applied main.prism"),
+        "body reload must apply cleanly:\n{}",
+        all_err
+    );
+    assert_eq!(
+        extract_cycle_blocks(&all_err).len(),
+        1,
+        "cycle must be reported only once across on-demand, duplicate `cycles`, body reload, and exit:\n{}",
+        all_err
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Task 4.1 (D2): A layout-changing reload restarts `main` in a fresh `Program`, clearing tracked
+/// objects before unmapping old descriptors and cleanly reporting cycles in the restarted run.
+#[test]
+fn d2_watch_layout_restart_clears_tracked_objects_cleanly() {
+    let dir = temp_dir("d2-layout-restart");
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
+    let main = dir.join("main.prism");
+    let main_v2 = dir.join("main.prism.v2");
+    let events = dir.join("events");
+    let edits = dir.join("edits");
+
+    let v1 = r#"
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+class BoxNode {
+    var peer: BoxNode? = null
+}
+
+@Composable
+fun Inner() {
+    val node = remember {
+        val a = BoxNode()
+        val b = BoxNode()
+        a.peer = b
+        b.peer = a
+        a
+    }
+    Text(if (node.peer != null) "linked" else "none")
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            Inner()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("Restart", 400, 300) { App() }
+}
+"#;
+    // Layout change: add a new stored property `var tag: Int = 0` to `BoxNode`.
+    let v2 = v1.replace(
+        "var peer: BoxNode? = null",
+        "var tag: Int = 0\n    var peer: BoxNode? = null",
+    );
+
+    fs::write(&main, v1).expect("write main.prism");
+    fs::write(&main_v2, v2).expect("write main.prism.v2");
+    fs::write(&edits, "").expect("write edits");
+    fs::write(
+        &events,
+        "frame\nclick \"Close\"\nframe\ncycles\nedit main.prism main.prism.v2\nframe\nclick \"Close\"\nframe\ncycles\n",
+    )
+    .expect("write events");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args([
+            "run",
+            "--watch",
+            "--edits",
+            "edits",
+            "--headless",
+            "--events",
+            "events",
+            "main.prism",
+        ])
+        .output()
+        .expect("run prism --watch layout restart");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr);
+    assert!(
+        stderr.contains("reload: the layout of main::BoxNode changed; running main again"),
+        "expected layout restart message:\n{}",
+        stderr
+    );
+    let blocks = extract_cycle_blocks(&stderr);
+    assert_eq!(
+        blocks.len(),
+        2,
+        "must report once before layout restart and once fresh after restart (no stale descriptors):\n{}",
+        stderr
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Task 4.1 / D5 row 1: Without `--watch` or `--check-allocations`, running a UI app that leaks a
+/// cycle runs zero cycle-analysis passes and writes nothing to stderr.
+#[test]
+fn d2_flag_off_runs_zero_cycle_passes_and_prints_nothing() {
+    let _lock = prism_runtime::test_lock();
+    let dir = temp_dir("d2-flag-off");
+    let main = dir.join("main.prism");
+    let events = dir.join("events");
+    fs::write(&main, PARENT_LINK_APP).expect("write main.prism");
+    fs::write(
+        &events,
+        "frame\nclick \"Close\"\nframe\npause 600\ncycles\n",
+    )
+    .expect("write events");
+
+    // In-process: `cycle_pass_count()` must remain 0.
+    let commands = prism_cli::read_event_script(&events, false).expect("parse events");
+    let options = prism_cli::RunOptions {
+        check_allocations: false,
+        track_objects: false,
+        headless: Some(prism_cli::HeadlessOptions {
+            size: None,
+            commands,
+        }),
+        ..prism_cli::RunOptions::default()
+    };
+    let compiled = prism_cli::prepare_run(&main, &options).expect("prepare_run");
+    let status = prism_cli::start_run(&compiled, &options, |_, _| {})
+        .expect("start_run")
+        .join()
+        .expect("join");
+    assert_eq!(status, 0);
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        0,
+        "flag-off run must execute 0 cycle passes"
+    );
+    drop(compiled);
+
+    // Subprocess: stderr must be completely empty.
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
+    let output = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args(["run", "--headless", "--events", "events", "main.prism"])
+        .output()
+        .expect("run plain prism");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        output.stderr.is_empty(),
+        "plain run must print nothing to stderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 
     let _ = fs::remove_dir_all(&dir);

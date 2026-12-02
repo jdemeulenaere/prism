@@ -119,6 +119,14 @@ pub fn finish() -> i32 {
     // Dropping the top-level values under the check runs their hooks, which may print (D13 of
     // `drop-and-clone-hooks`): their output is flushed before the report.
     let report = finish_tracking();
+    // In a tracked run without `--check-allocations` (such as `prism run --watch`), report any
+    // remaining newly unreachable cycles on the program thread before the run ends and while the
+    // program's descriptors stay mapped (D2 of `cycle-reports`).
+    if crate::allocation::is_tracking_objects() && !crate::allocation::is_checking() {
+        if let Some(cycles) = crate::object::report_new_cycles() {
+            crate::object::write_cycle_report(&cycles);
+        }
+    }
     crate::object::end_object_run();
     flush();
     match report {

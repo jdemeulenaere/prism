@@ -44,6 +44,9 @@ pub enum HostEvent {
     /// follow, before it takes the next event. A host that gives it makes a frame due after
     /// it, so the frame shows what the wake-up changed without any input.
     Wake,
+    /// The host waited idle for the requested timeout with no event arriving: lets a tracked
+    /// app run its idle cycle-analysis pass on the program thread (D2 of `cycle-reports`).
+    Idle,
     Dump(DumpKind),
     /// A line of an event script, whose text targets the loop resolves against the tree.
     Script(ScriptLine),
@@ -55,6 +58,13 @@ pub trait Host {
     fn size(&self) -> (i64, i64);
     /// The next event, blocking until there is one; `None` ends the app.
     fn next_event(&mut self) -> Option<HostEvent>;
+    /// The next event, waiting at most `timeout` when the host would otherwise block idle.
+    /// Returns `Some(HostEvent::Idle)` if `timeout` elapses with no event, `None` when the host
+    /// ends, or the next event. Non-blocking hosts (such as `HeadlessHost`) fall back to
+    /// [`Host::next_event`].
+    fn next_event_timeout(&mut self, _timeout: Duration) -> Option<HostEvent> {
+        self.next_event()
+    }
     /// Shows a frame.
     fn present(&mut self, list: &DisplayList);
     /// How the app measures text, taken once when the app starts (D12): the fixed-advance
@@ -302,6 +312,28 @@ pub fn wait_for_reload() -> bool {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .0;
     }
+}
+
+/// The deadline for `wait reload`, starting from now.
+pub(crate) fn reload_wait_deadline() -> Instant {
+    Instant::now() + Duration::from_millis(WAIT_FOR_RELOAD_MILLISECONDS.load(Ordering::SeqCst))
+}
+
+/// Blocks on `RELOAD_SIGNAL` for at most `wait`, returning early if a reload or on-demand cycle
+/// check is already requested or arrives. Drops the signal lock before returning so callers never
+/// hold it while running a cycle-analysis pass.
+pub(crate) fn wait_reload_signal(wait: Duration) {
+    let guard = RELOAD_SIGNAL
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if prism_runtime::reload::is_requested() || prism_runtime::has_pending_cycle_check() {
+        return;
+    }
+    let _ = RELOAD_SIGNAL
+        .1
+        .wait_timeout(guard, wait)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
 }
 
 /// Shortens the wait of `wait reload`, for tests.

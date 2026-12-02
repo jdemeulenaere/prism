@@ -55,8 +55,9 @@ pub fn set_stack_limit(stack_top: usize, stack_size: usize) {
     if INJECTING.load(Ordering::SeqCst) {
         STACK_LIMIT.store(INTERRUPT, Ordering::SeqCst);
     }
-    // A reload requested before the program thread got here must not lose its interrupt.
-    if crate::reload::has_pending_interrupt() {
+    // A reload or cycle check requested before the program thread got here must not lose its
+    // interrupt.
+    if crate::reload::has_pending_interrupt() || crate::object::has_pending_cycle_check() {
         interrupt();
     }
 }
@@ -180,6 +181,9 @@ pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) ->
         if !ENDING.load(Ordering::SeqCst) && crate::reload::has_pending_interrupt() {
             crate::reload::apply_pending();
         }
+        if glue == 0 && !ENDING.load(Ordering::SeqCst) && crate::object::has_pending_cycle_check() {
+            crate::object::run_pending_cycle_check();
+        }
         if glue == 0 {
             let entry = ENTRIES.fetch_add(1, Ordering::SeqCst) + 1;
             if entry == INJECT_AT.load(Ordering::SeqCst) {
@@ -189,6 +193,15 @@ pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) ->
     } else if take_interrupt() && !ENDING.load(Ordering::SeqCst) {
         // An interrupt that raced with the end of the run only restores the limit.
         crate::reload::apply_pending();
+        if glue == 0 {
+            crate::object::run_pending_cycle_check();
+        } else if crate::object::has_pending_cycle_check()
+            && stack_pointer >= REAL_LIMIT.load(Ordering::SeqCst)
+        {
+            // A glue entry consumed the interrupt before a body entry could run the pending cycle
+            // check: re-arm so the next body entry (`glue == 0`) runs it safely.
+            interrupt();
+        }
     }
     let limit = REAL_LIMIT.load(Ordering::SeqCst);
     if stack_pointer >= limit {

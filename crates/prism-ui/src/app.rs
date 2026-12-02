@@ -89,12 +89,46 @@ pub struct App {
     /// Set by an applied reload: the next layout measures every policy's node again and makes
     /// the display list stale only when that changed something (D12 of `layout-primitive`).
     reloaded: bool,
+    /// Whether live-object tracking (`--watch` or `--check-allocations`) is active for this run.
+    /// Read once at app startup so untracked runs execute zero cycle-tracking instructions.
+    track_cycles: bool,
+    /// Value of `prism_runtime::object_activity()` at the last cycle-analysis pass, preventing
+    /// any second idle pass without activity in between (D2 and D5 of `cycle-reports`).
+    last_cycle_activity: u64,
+    /// Elapsed idle time accumulated across short pauses since the last activity or pass.
+    idle_accumulated: Duration,
 }
+
+/// How long a tracked app stays idle after activity before running one cycle-analysis pass
+/// (D2 of `cycle-reports`).
+pub const IDLE_CYCLE_DELAY: Duration = Duration::from_millis(500);
 
 /// The most layouts one [`App::settle`] runs: a layout whose measure policies invalidated scopes
 /// is followed by the passes and another layout, this many times at most (D24 of
 /// `layout-primitive`).
 const SETTLE_ROUNDS: usize = 8;
+
+/// Whether dispatching `event` counts as UI activity that may have dropped an outside reference
+/// to an existing cycle without freeing an object (D2 of `cycle-reports`).
+fn event_records_activity(event: &HostEvent) -> bool {
+    match event {
+        HostEvent::Press(..)
+        | HostEvent::Release(..)
+        | HostEvent::Character(..)
+        | HostEvent::Key(..)
+        | HostEvent::Resize(..) => true,
+        HostEvent::Script(line) => matches!(
+            line.command,
+            ScriptCommand::Click(..)
+                | ScriptCommand::Press(..)
+                | ScriptCommand::Release(..)
+                | ScriptCommand::Type(..)
+                | ScriptCommand::Key(..)
+                | ScriptCommand::Resize(..)
+        ),
+        HostEvent::Frame | HostEvent::Dump(_) | HostEvent::Wake | HostEvent::Idle => false,
+    }
+}
 
 /// Runs an app titled `title` of `width` × `height` with the configured host, composing
 /// `content`, which its composition takes, until the host's events end. Its layout modifiers
@@ -303,6 +337,9 @@ impl App {
             frame_presented: false,
             excluded: Duration::ZERO,
             reloaded: false,
+            track_cycles: prism_runtime::tracking_objects(),
+            last_cycle_activity: 0,
+            idle_accumulated: Duration::ZERO,
         };
         app.end_of_pass();
         if let (Some(statistics), Some(composed)) = (statistics.as_mut(), composed) {
@@ -452,6 +489,16 @@ impl App {
     /// The loop: apply a pending reload, settle, then take and dispatch the next event, until
     /// events end.
     pub fn run(&mut self) -> UiResult<()> {
+        if self.track_cycles {
+            self.run_tracked()
+        } else {
+            self.run_untracked()
+        }
+    }
+
+    /// The untracked frame loop (`--watch` and `--check-allocations` both off): executes zero
+    /// cycle-reporting instructions (D5 row 1 of `cycle-reports`).
+    fn run_untracked(&mut self) -> UiResult<()> {
         loop {
             let iteration = self.now();
             self.reload_point()?;
@@ -480,13 +527,154 @@ impl App {
         }
     }
 
+    /// Whether tracked activity has occurred since the last cycle-analysis pass.
+    fn needs_idle_cycle_check(&self) -> bool {
+        self.track_cycles && prism_runtime::object_activity() != self.last_cycle_activity
+    }
+
+    /// Notes UI/composition/reload activity so the next idle period schedules one cycle pass.
+    fn note_cycle_activity(&mut self) {
+        prism_runtime::record_object_activity();
+        self.idle_accumulated = Duration::ZERO;
+    }
+
+    /// Runs D1's cycle-analysis pass at a quiescent idle boundary if activity happened since the
+    /// last pass, writing any new cycle report to stderr immediately (D2 of `cycle-reports`).
+    fn run_idle_cycle_check(&mut self) {
+        let activity = prism_runtime::object_activity();
+        self.idle_accumulated = Duration::ZERO;
+        if activity == self.last_cycle_activity {
+            return;
+        }
+        if let Some(report) = prism_runtime::report_new_cycles() {
+            prism_runtime::write_cycle_report(&report);
+        }
+        self.last_cycle_activity = activity;
+    }
+
+    /// Runs D1's cycle-analysis pass immediately on demand (D2 of `cycle-reports`), updating
+    /// `last_cycle_activity` so an immediately following idle period without new activity runs no
+    /// second pass.
+    fn run_cycle_check_now(&mut self) {
+        if !self.track_cycles {
+            return;
+        }
+        let activity = prism_runtime::object_activity();
+        if let Some(report) = prism_runtime::report_new_cycles() {
+            prism_runtime::write_cycle_report(&report);
+        }
+        self.last_cycle_activity = activity;
+        self.idle_accumulated = Duration::ZERO;
+    }
+
+    /// Waits for a pending reload in a tracked app, running one idle cycle pass after
+    /// [`IDLE_CYCLE_DELAY`] if unchecked activity happened, and handling on-demand `cycles`
+    /// requests immediately on the program thread without holding any signal lock.
+    fn wait_for_reload_tracked(&mut self) -> bool {
+        let deadline = crate::host::reload_wait_deadline();
+        let mut wait_started = Instant::now();
+        loop {
+            if prism_runtime::reload::is_requested() {
+                return true;
+            }
+            if prism_runtime::take_cycle_check_request() {
+                self.run_cycle_check_now();
+                wait_started = Instant::now();
+                continue;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let idle_deadline = self
+                .needs_idle_cycle_check()
+                .then(|| wait_started + IDLE_CYCLE_DELAY.saturating_sub(self.idle_accumulated));
+            if let Some(idle_at) = idle_deadline {
+                if now >= idle_at {
+                    self.run_idle_cycle_check();
+                    wait_started = Instant::now();
+                    continue;
+                }
+            }
+            let wait_until = match idle_deadline {
+                Some(idle_at) => deadline.min(idle_at),
+                None => deadline,
+            };
+            crate::host::wait_reload_signal(wait_until.saturating_duration_since(now));
+        }
+    }
+
+    /// The tracked frame loop (`--watch` or `--check-allocations`): runs one cycle-analysis pass
+    /// on the program thread after [`IDLE_CYCLE_DELAY`] of idle following activity, serves
+    /// on-demand `cycles` requests at quiescent boundaries, and blocks indefinitely with zero
+    /// wakeups once the idle pass has run and no new activity occurs (D2 and D5 of
+    /// `cycle-reports`).
+    fn run_tracked(&mut self) -> UiResult<()> {
+        loop {
+            let iteration = self.now();
+            let passes_before = self.counters.passes;
+            let reloaded = self.reload_point_checked()?;
+            self.settle()?;
+            if reloaded || self.counters.passes != passes_before {
+                self.note_cycle_activity();
+            }
+            if prism_runtime::take_cycle_check_request() {
+                self.unmeasured(|app| app.run_cycle_check_now());
+            }
+            if let (Some(statistics), Some(iteration)) = (self.statistics.as_mut(), iteration) {
+                statistics.first_frame_ready(self.called.elapsed(), self.run_started.elapsed());
+                statistics.busy(iteration.elapsed());
+            }
+            // Waiting for the next event is not busy time.
+            let next = if self.needs_idle_cycle_check() {
+                let wait = IDLE_CYCLE_DELAY.saturating_sub(self.idle_accumulated);
+                if wait.is_zero() {
+                    Some(HostEvent::Idle)
+                } else {
+                    self.host.next_event_timeout(wait)
+                }
+            } else {
+                self.host.next_event()
+            };
+            let Some(event) = next else {
+                // Work after the last present forms a last frame.
+                if self.statistics.as_ref().is_some_and(|s| s.has_work()) {
+                    self.end_frame();
+                }
+                return Ok(());
+            };
+            if matches!(event, HostEvent::Idle) {
+                self.unmeasured(|app| app.run_idle_cycle_check());
+                continue;
+            }
+            let records_activity = event_records_activity(&event);
+            let handled = self.now();
+            self.excluded = Duration::ZERO;
+            self.handle(event)?;
+            if records_activity {
+                self.note_cycle_activity();
+            }
+            if let (Some(statistics), Some(handled)) = (self.statistics.as_mut(), handled) {
+                statistics.busy(handled.elapsed().saturating_sub(self.excluded));
+            }
+            if std::mem::take(&mut self.frame_presented) {
+                self.end_frame();
+            }
+        }
+    }
+
     /// The reload point at the top of the loop (D2 of `compose-hot-reload`): applies the
     /// pending reload, if any, whose hook invalidates the scopes it affects, and runs the
     /// passes that follow it, timed under `--timings`.
     pub fn reload_point(&mut self) -> UiResult<()> {
+        self.reload_point_checked().map(|_| ())
+    }
+
+    /// [`reload_point`], returning whether a pending reload was applied.
+    fn reload_point_checked(&mut self) -> UiResult<bool> {
         let applying = self.now();
         if reload::reload_point().is_none() {
-            return Ok(());
+            return Ok(false);
         }
         self.record(Stage::Reload, applying);
         if let Some(statistics) = self.statistics.as_mut() {
@@ -505,7 +693,7 @@ impl App {
                 scopes
             );
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Dispatches one event.
@@ -521,7 +709,7 @@ impl App {
             HostEvent::Script(line) => return self.script(line),
             // Back to the loop's top, whose reload point and passes run before the frame the
             // host makes due after a wake-up, so that frame shows the new code.
-            HostEvent::Wake => {}
+            HostEvent::Wake | HostEvent::Idle => {}
             input => self.input(input),
         }
         Ok(())
@@ -543,9 +731,11 @@ impl App {
             HostEvent::Resize(width, height) => {
                 with_state(|state| state.tree.resize(width, height))
             }
-            HostEvent::Frame | HostEvent::Dump(_) | HostEvent::Script(_) | HostEvent::Wake => {
-                return
-            }
+            HostEvent::Frame
+            | HostEvent::Dump(_)
+            | HostEvent::Script(_)
+            | HostEvent::Wake
+            | HostEvent::Idle => return,
         }
         self.record(Stage::Events, started);
         if let Some(statistics) = self.statistics.as_mut() {
@@ -756,11 +946,32 @@ impl App {
             ScriptCommand::Resize(width, height) => self.input(HostEvent::Resize(*width, *height)),
             ScriptCommand::Frame => self.handle(HostEvent::Frame)?,
             // A person's pause: the thread sleeps, in no frame (D15 of `strong-skipping`), and
-            // the report says how long it slept (D5 of `frame-measurement`).
+            // the report says how long it slept (D5 of `frame-measurement`). In tracked runs, a
+            // pause reaching `IDLE_CYCLE_DELAY` runs one cycle-analysis pass on the program
+            // thread if activity occurred since the last pass (D2 of `cycle-reports`).
             ScriptCommand::Pause(milliseconds) => {
-                let slept = self.unmeasured(|_| {
+                let total = Duration::from_millis(*milliseconds);
+                let slept = self.unmeasured(|app| {
                     let started = Instant::now();
-                    std::thread::sleep(Duration::from_millis(*milliseconds));
+                    if app.needs_idle_cycle_check() {
+                        let remaining_to_idle =
+                            IDLE_CYCLE_DELAY.saturating_sub(app.idle_accumulated);
+                        if total >= remaining_to_idle {
+                            if !remaining_to_idle.is_zero() {
+                                std::thread::sleep(remaining_to_idle);
+                            }
+                            app.run_idle_cycle_check();
+                            let rest = total.saturating_sub(started.elapsed());
+                            if !rest.is_zero() {
+                                std::thread::sleep(rest);
+                            }
+                        } else {
+                            std::thread::sleep(total);
+                            app.idle_accumulated += total;
+                        }
+                    } else {
+                        std::thread::sleep(total);
+                    }
                     started.elapsed()
                 });
                 if let Some(statistics) = self.statistics.as_mut() {
@@ -768,6 +979,7 @@ impl App {
                 }
             }
             ScriptCommand::Dump(kind) => self.unmeasured(|app| app.print_dump(*kind)),
+            ScriptCommand::Cycles => self.unmeasured(|app| app.run_cycle_check_now()),
             // The session requests the reload, which the loop's reload point applies next
             // (D12 of `compose-hot-reload`). The session's work is not the app's.
             ScriptCommand::Edit(edits) => {
@@ -776,7 +988,12 @@ impl App {
             ScriptCommand::WaitReload => {
                 // What the program printed so far is seen before the loop blocks.
                 prism_runtime::flush_output();
-                if !self.unmeasured(|_| wait_for_reload()) {
+                let arrived = if self.track_cycles {
+                    self.unmeasured(|app| app.wait_for_reload_tracked())
+                } else {
+                    self.unmeasured(|_| wait_for_reload())
+                };
+                if !arrived {
                     return Err(crate::error::UiError::Script {
                         line: number,
                         detail: "no reload arrived within 10 seconds".to_string(),

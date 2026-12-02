@@ -133,3 +133,123 @@ fn a_reload_is_presented_without_input() {
     assert_eq!(counters.builds, 2, "one display list per code");
     prism_runtime::reload::set_applied_hook(None);
 }
+
+/// D2 and D5 of `cycle-reports`: a tracked app on `WindowHost` runs one cycle-analysis pass after
+/// 500 ms idle following activity, runs zero further passes while remaining idle with no activity,
+/// runs a second pass after an input event with zero allocations/frees, and responds immediately to
+/// an on-demand `cycles` request.
+#[test]
+fn window_host_app_idle_cycle_pass_runs_once_and_never_without_activity() {
+    let _lock = test_lock();
+    let _rt_lock = prism_runtime::test_lock();
+
+    static SITE: prism_runtime::Location = prism_runtime::Location::new("win_idle.prism", 1, 1);
+    unsafe extern "C" fn trace_self(
+        value: *const u8,
+        visit: prism_runtime::VisitFunction,
+        context: *mut u8,
+    ) {
+        let next = *(value as *const *mut u8);
+        if !next.is_null() {
+            visit(context, next);
+        }
+    }
+    static NODE: prism_runtime::TypeDescriptor = prism_runtime::TypeDescriptor {
+        trace: Some(trace_self),
+        ..prism_runtime::TypeDescriptor::new("win::Node", 8, 8, [77; 32])
+    };
+
+    let (connection, endpoint) = connect((200, 100), 1.0, Arc::new(NoSink));
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+
+    let thread = std::thread::spawn(move || {
+        prism_runtime::start_with_tracking(Vec::new(), false, true);
+        let node = unsafe {
+            let ptr = prism_runtime::prism_rt_object_allocate_zeroed(&NODE, &SITE);
+            *(ptr as *mut *mut u8) = ptr;
+            prism_runtime::prism_rt_object_retain(ptr);
+            ptr
+        };
+        ready_tx.send(()).unwrap();
+
+        let host = WindowHost::new(connection);
+        let measurer = host.measurer();
+        let body = content(|k| {
+            let box_node = node_group(k, 1, 3);
+            setters::set_chain(box_node, &[]).unwrap();
+            k.end_group().unwrap();
+        });
+        let result = prism_ui::app::run_app_with(Box::new(host), measurer, body);
+        assert!(result.is_ok(), "window app failed: {:?}", result);
+        unsafe {
+            *(node as *mut *mut u8) = std::ptr::null_mut();
+            prism_runtime::prism_rt_object_release(node);
+            prism_runtime::prism_rt_object_release(node);
+        }
+        prism_runtime::start(Vec::new(), false);
+    });
+
+    ready_rx.recv().unwrap();
+
+    // First idle pass fires within 1 s after initial composition (~500 ms).
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while prism_runtime::cycle_pass_count() < 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        1,
+        "first idle pass must fire within 1 s after initial activity"
+    );
+
+    // Stay idle for 700 ms (> 500 ms) with NO activity: ZERO additional passes may run.
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        1,
+        "no cycle pass may run while idle without activity"
+    );
+
+    // Send a UI input event (zero allocations / frees) -> schedules a second idle pass.
+    endpoint
+        .input
+        .send(WindowMessage::Input(HostEvent::Press(5, 5)))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while prism_runtime::cycle_pass_count() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        2,
+        "input event must advance activity and schedule one idle pass"
+    );
+
+    // Stay idle again for 700 ms with NO activity: still 2 passes.
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        2,
+        "second idle period without activity must run 0 passes"
+    );
+
+    // Trigger on-demand check: wakes WindowHost immediately (well before 500 ms).
+    let on_demand_start = Instant::now();
+    prism_runtime::request_cycle_check();
+    let deadline = Instant::now() + Duration::from_millis(400);
+    while prism_runtime::cycle_pass_count() < 3 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        3,
+        "on-demand request_cycle_check must wake WindowHost immediately"
+    );
+    assert!(
+        on_demand_start.elapsed() < Duration::from_millis(400),
+        "on-demand check must not wait for the 500 ms idle delay"
+    );
+
+    endpoint.input.send(WindowMessage::Close).unwrap();
+    thread.join().unwrap();
+}

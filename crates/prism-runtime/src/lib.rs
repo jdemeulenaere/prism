@@ -94,9 +94,11 @@ pub use functions::{
 };
 pub use kproperty::{kproperty_descriptor, KPROPERTY_DESCRIPTOR_SYMBOL};
 pub use object::{
+    clear_tracked_objects, cycle_pass_count, has_pending_cycle_check, is_object_run_quiescent,
     object_activity, object_report, prism_rt_object_allocate, prism_rt_object_allocate_zeroed,
     prism_rt_object_release, prism_rt_object_release_at, prism_rt_object_retain,
-    prism_rt_runtime_table, record_object_activity, report_new_cycles,
+    prism_rt_runtime_table, record_object_activity, report_new_cycles, request_cycle_check,
+    run_pending_cycle_check, take_cycle_check_request, tracking_objects, write_cycle_report,
     FRAME_CLOSURE_RETAINED_MESSAGE, OBJECT_THREAD_MESSAGE,
 };
 pub use output::{

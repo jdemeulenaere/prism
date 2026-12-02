@@ -77,6 +77,9 @@ pub enum SessionEvent {
         crates: Vec<PathBuf>,
         result: Result<(BuiltLibrary, String), RustModuleError>,
     },
+    /// An on-demand cycle-report line (`cycles`) arrived on the session's input (D2 of
+    /// `cycle-reports`).
+    CheckCycles,
 }
 
 /// How a watch session ends: either exiting with a status, or replacing the process so that a
@@ -352,6 +355,7 @@ impl WatchSession {
                 let _ = resume.recv();
             }
             reload::apply_now();
+            prism_runtime::run_pending_cycle_check();
         })));
     }
 
@@ -470,7 +474,11 @@ impl WatchSession {
                 prism_ui::host::set_frame_statistics(Some(run_started));
             }
         }
-        // The old program's modules are freed: its `main` returned, or its thread is parked.
+        // The old program's modules are freed: clear tracked objects first so no stale
+        // descriptor pointer outlives `self.program`.
+        if !self.running {
+            prism_runtime::clear_tracked_objects();
+        }
         self.program = None;
         let main = build.main.clone();
         self.kept = build.kept;
@@ -1378,7 +1386,9 @@ impl WatchSession {
                 Ok(SessionEvent::LineWritten(_)) | Ok(SessionEvent::ScriptedEdit(_)) => {
                     self.resume();
                 }
-                Ok(SessionEvent::FilesChanged(..)) | Ok(SessionEvent::RustBuilt { .. }) => {}
+                Ok(SessionEvent::FilesChanged(..))
+                | Ok(SessionEvent::RustBuilt { .. })
+                | Ok(SessionEvent::CheckCycles) => {}
                 Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => break,
             }
         }
@@ -1475,6 +1485,22 @@ impl WatchSession {
         1
     }
 
+    /// Triggers an on-demand cycle-analysis pass (D2 of `cycle-reports`): wakes/interrupts a
+    /// running program so it runs on the program thread at a quiescent safe point, or analyzes a
+    /// quiescent finished program while its JIT descriptors are still mapped.
+    fn handle_check_cycles(&self) {
+        if !self.options.check_allocations && !self.options.track_objects {
+            return;
+        }
+        if self.running {
+            prism_runtime::request_cycle_check();
+        } else if self.program.is_some() && prism_runtime::is_object_run_quiescent() {
+            if let Some(report) = prism_runtime::report_new_cycles() {
+                prism_runtime::write_cycle_report(&report);
+            }
+        }
+    }
+
     /// Runs the session following `script` (D16): starts the program, applies each group of
     /// edits at its trigger, and ends once no step is left and no program runs.
     pub fn run_script(&mut self, script: EditScript) -> i32 {
@@ -1508,12 +1534,18 @@ impl WatchSession {
                     match self.next_event() {
                         Some(SessionEvent::LineWritten(_)) => {
                             let group = groups.next().expect("a group is next");
-                            let changed = self.apply_edits(group);
-                            let (_, restart) = self.reload_internal(&changed, Instant::now());
-                            if restart {
-                                reload::request(PendingReload::restart(String::new()));
-                                self.resume();
-                                return self.fail_script_rust_restart();
+                            let check_cycles = group.check_cycles;
+                            if !group.edits.is_empty() {
+                                let changed = self.apply_edits(group);
+                                let (_, restart) = self.reload_internal(&changed, Instant::now());
+                                if restart {
+                                    reload::request(PendingReload::restart(String::new()));
+                                    self.resume();
+                                    return self.fail_script_rust_restart();
+                                }
+                            }
+                            if check_cycles {
+                                prism_runtime::request_cycle_check();
                             }
                             self.arm(groups.peek());
                             self.resume();
@@ -1530,6 +1562,7 @@ impl WatchSession {
                         }
                         Some(SessionEvent::FilesChanged(..))
                         | Some(SessionEvent::RustBuilt { .. }) => {}
+                        Some(SessionEvent::CheckCycles) => self.handle_check_cycles(),
                         Some(SessionEvent::ScriptedEdit(edits)) => {
                             if self.scripted_edit(edits) {
                                 return self.fail_script_rust_restart();
@@ -1546,11 +1579,20 @@ impl WatchSession {
                         continue;
                     }
                     let group = groups.next().expect("a group is next");
-                    let changed = self.apply_edits(group);
-                    self.arm(groups.peek());
-                    let (_, restart) = self.reload_internal(&changed, Instant::now());
-                    if restart {
-                        return self.fail_script_rust_restart();
+                    let check_cycles = group.check_cycles;
+                    let has_edits = !group.edits.is_empty();
+                    if check_cycles {
+                        self.handle_check_cycles();
+                    }
+                    if has_edits {
+                        let changed = self.apply_edits(group);
+                        self.arm(groups.peek());
+                        let (_, restart) = self.reload_internal(&changed, Instant::now());
+                        if restart {
+                            return self.fail_script_rust_restart();
+                        }
+                    } else {
+                        self.arm(groups.peek());
                     }
                 }
             }
@@ -1585,6 +1627,7 @@ impl WatchSession {
                 }
                 Some(SessionEvent::LineWritten(_)) => self.resume(),
                 Some(SessionEvent::FilesChanged(..)) | Some(SessionEvent::RustBuilt { .. }) => {}
+                Some(SessionEvent::CheckCycles) => self.handle_check_cycles(),
                 Some(SessionEvent::ScriptedEdit(edits)) => {
                     if self.scripted_edit(edits) {
                         return true;
@@ -1692,6 +1735,9 @@ impl WatchSession {
     pub(crate) fn run_watching_session(&mut self) -> WatchExit {
         self.install_stop_handler();
         self.install_edit_hook();
+        if self.options.check_allocations || self.options.track_objects {
+            spawn_stdin_listener(self.sender());
+        }
         let mut watcher = FileWatcher::start(self.sender());
         self.start();
         self.update_watcher(&mut watcher);
@@ -1735,6 +1781,7 @@ impl WatchSession {
                     self.update_watcher(&mut watcher);
                 }
                 Some(SessionEvent::LineWritten(_)) => self.resume(),
+                Some(SessionEvent::CheckCycles) => self.handle_check_cycles(),
                 Some(SessionEvent::ScriptedEdit(edits)) => {
                     if self.scripted_edit(edits) {
                         self.stop_for_process_restart(RUST_RESTART_MESSAGE);
@@ -1746,6 +1793,33 @@ impl WatchSession {
             }
         }
     }
+}
+
+/// Reads lines from stdin on a background thread during an interactive `--watch` session so
+/// typing `cycles` triggers an on-demand cycle report (D2 of `cycle-reports`). Exits quietly on
+/// EOF without stopping the watch session.
+fn spawn_stdin_listener(sender: Sender<SessionEvent>) {
+    let _ = std::thread::Builder::new()
+        .name("watch-stdin".to_string())
+        .spawn(move || {
+            use std::io::BufRead;
+            let stdin = std::io::stdin();
+            let mut reader = stdin.lock();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {
+                        if line.trim() == "cycles"
+                            && sender.send(SessionEvent::CheckCycles).is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
 }
 
 /// What [`WatchSession::build_fresh`] produced: either a fresh linked program, or a verified
@@ -1895,10 +1969,13 @@ fn composable_bodies(
 impl Drop for WatchSession {
     /// A session that ends while its program's thread still runs, as when its workspace root is
     /// removed, keeps the program's code mapped: the thread runs in it until the process ends,
-    /// which follows the session's end.
+    /// which follows the session's end. When no program runs, clear tracked objects before
+    /// dropping `self.program` so no stale descriptor pointer outlives the JIT modules.
     fn drop(&mut self) {
         if self.running {
             std::mem::forget(self.program.take());
+        } else {
+            prism_runtime::clear_tracked_objects();
         }
     }
 }
@@ -1937,11 +2014,14 @@ pub struct Edit {
     pub content: String,
 }
 
-/// Consecutive steps with the same trigger, applied as one reload.
+/// Consecutive steps with the same trigger, applied as one reload (and/or an on-demand cycle
+/// check).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditGroup {
     pub trigger: Trigger,
     pub edits: Vec<Edit>,
+    /// Whether this step requests an on-demand cycle report (`cycles`, D2 of `cycle-reports`).
+    pub check_cycles: bool,
 }
 
 /// An edit script: its groups, in order.
@@ -1991,6 +2071,17 @@ impl EditScript {
                 None => return Err(bad()),
             };
             let words: Vec<&str> = action.split_whitespace().collect();
+            if words.as_slice() == ["cycles"] {
+                match groups.last_mut() {
+                    Some(group) if group.trigger == trigger => group.check_cycles = true,
+                    _ => groups.push(EditGroup {
+                        trigger,
+                        edits: Vec::new(),
+                        check_cycles: true,
+                    }),
+                }
+                continue;
+            }
             let [verb, target, replacement] = words[..] else {
                 return Err(bad());
             };
@@ -2013,6 +2104,7 @@ impl EditScript {
                 _ => groups.push(EditGroup {
                     trigger,
                     edits: vec![edit],
+                    check_cycles: false,
                 }),
             }
         }
@@ -2377,5 +2469,30 @@ mod tests {
         })
         .unwrap_err();
         assert!(missing.contains("no such file"), "{}", missing);
+    }
+
+    #[test]
+    fn cycles_steps_are_parsed_and_grouped() {
+        let script = parse(
+            "after line 1: cycles\n\
+             after line 2: edit a.prism a.prism.v2\n\
+             after line 2: cycles\n\
+             after exit: cycles\n",
+        )
+        .unwrap();
+        let summary: Vec<(Trigger, usize, bool)> = script
+            .groups
+            .iter()
+            .map(|group| (group.trigger, group.edits.len(), group.check_cycles))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (Trigger::Line(1), 0, true),
+                (Trigger::Line(2), 1, true),
+                (Trigger::Exit, 0, true),
+            ]
+        );
+        assert!(parse("after exit: cycles extra\n").is_err());
     }
 }

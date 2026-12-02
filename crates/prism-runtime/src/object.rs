@@ -74,7 +74,8 @@ use prism_object::{
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread::ThreadId;
 
@@ -140,6 +141,25 @@ thread_local! {
     /// holds the part closure's address (0 otherwise) so `DetailedEdges` tags that exact edge with
     /// the bypassed part closure without ambiguity.
     static CURRENT_PART_VIA: Cell<usize> = const { Cell::new(0) };
+    /// Re-entrancy guard for [`report_new_cycles`]: true while a D1 cycle-analysis pass is
+    /// executing on this thread.
+    static ANALYZING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Restores [`ANALYZING`] to `false` when leaving [`report_new_cycles`].
+struct AnalyzingGuard;
+
+impl AnalyzingGuard {
+    fn enter() -> Self {
+        ANALYZING.with(|cell| cell.set(true));
+        AnalyzingGuard
+    }
+}
+
+impl Drop for AnalyzingGuard {
+    fn drop(&mut self) {
+        ANALYZING.with(|cell| cell.set(false));
+    }
 }
 
 /// Visits a part closure's `owner` from `prism_rt_word_trace` or
@@ -809,7 +829,7 @@ fn checking() -> bool {
 /// Whether live objects are registered (`--check-allocations` or cycle reporting in `--watch`):
 /// one relaxed load on the slow path per object made and per object destroyed.
 #[inline(always)]
-fn tracking_objects() -> bool {
+pub fn tracking_objects() -> bool {
     crate::allocation::is_tracking_objects()
 }
 
@@ -821,6 +841,19 @@ fn tracking_objects() -> bool {
 /// pass, side effect, or hot reload so dropping the last outside reference to an existing cycle
 /// always schedules an idle pass, while an idle app with no activity never runs a second pass.
 static ACTIVITY: AtomicU64 = AtomicU64::new(0);
+
+/// Number of D1 cycle-analysis passes executed by [`report_new_cycles`] in the current run,
+/// reset when a new run starts. Lets tests verify that an idle session with no activity runs
+/// zero passes (D2 and D5 of `cycle-reports`).
+static CYCLE_PASSES: AtomicU64 = AtomicU64::new(0);
+
+/// Whether an on-demand or live-object-doubling cycle check is pending for the program thread
+/// to execute at its next quiescent safe point (D2 of `cycle-reports`).
+static CYCLE_CHECK_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Initial live-object threshold for the doubling trigger in non-UI programs (D2 of
+/// `cycle-reports`).
+const INITIAL_DOUBLING_THRESHOLD: usize = 1024;
 
 /// Monotonic activity counter for tracked runs: increments on every tracked allocation,
 /// destruction, and [`record_object_activity`] call.
@@ -834,6 +867,68 @@ pub fn object_activity() -> u64 {
 #[inline]
 pub fn record_object_activity() {
     ACTIVITY.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Number of D1 cycle-analysis passes run by [`report_new_cycles`] since the run started.
+pub fn cycle_pass_count() -> u64 {
+    CYCLE_PASSES.load(Ordering::Relaxed)
+}
+
+/// Requests an on-demand cycle-analysis pass on the program thread at its next safe point
+/// (D2 of `cycle-reports`): wakes the UI frame loop or interrupts the next function entry of a
+/// non-UI program. Does nothing when object tracking is off.
+pub fn request_cycle_check() {
+    if !tracking_objects() {
+        return;
+    }
+    CYCLE_CHECK_REQUESTED.store(true, Ordering::SeqCst);
+    crate::reload::wake_for_cycle_check();
+}
+
+/// Takes and clears a pending on-demand cycle-check request, returning whether one was pending.
+pub fn take_cycle_check_request() -> bool {
+    CYCLE_CHECK_REQUESTED.swap(false, Ordering::SeqCst)
+}
+
+/// Whether an on-demand or doubling cycle check is currently pending.
+pub fn has_pending_cycle_check() -> bool {
+    CYCLE_CHECK_REQUESTED.load(Ordering::SeqCst)
+}
+
+/// Writes `report` to stderr and flushes stdout first, then stderr, so cycle reports stay
+/// ordered with anything the program printed and appear immediately in a session.
+pub fn write_cycle_report(report: &str) {
+    crate::output::flush_output();
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(stderr, "{}", report);
+    let _ = stderr.flush();
+}
+
+/// Executes a pending cycle check on the program thread if one was requested and the thread is
+/// not inside destruction or another analysis pass (D2 of `cycle-reports`).
+pub fn run_pending_cycle_check() {
+    if !CYCLE_CHECK_REQUESTED.load(Ordering::SeqCst) {
+        return;
+    }
+    if !tracking_objects()
+        || DESTRUCTION.with(|destruction| destruction.active.get())
+        || ANALYZING.with(Cell::get)
+    {
+        return;
+    }
+    if !CYCLE_CHECK_REQUESTED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(report) = report_new_cycles() {
+        write_cycle_report(&report);
+    }
+}
+
+/// Whether no tracked program run is currently active (`finish()` completed or objects were
+/// cleared), so inspecting live objects from the watch-session thread while `Program` stays
+/// alive is safe.
+pub fn is_object_run_quiescent() -> bool {
+    with_objects(|objects| !objects.run_active)
 }
 
 /// What the check knows about a live object.
@@ -862,6 +957,9 @@ struct ObjectTable {
     /// Addresses of objects already reported in a live/session cycle report (D3 of
     /// `cycle-reports`), cleared when each object is freed or a new run starts.
     reported: Option<PointerSet>,
+    /// Live-object count at which a non-UI tracked run triggers its next cycle-analysis pass
+    /// (D2 doubling trigger).
+    doubling_threshold: usize,
     /// The program thread that started the current run (`clear_objects`), used to guard
     /// `report_new_cycles` against off-thread calls while the program thread is active.
     owner_thread: Option<ThreadId>,
@@ -875,6 +973,7 @@ static OBJECTS: Mutex<ObjectTable> = Mutex::new(ObjectTable {
     made: 0,
     held: None,
     reported: None,
+    doubling_threshold: INITIAL_DOUBLING_THRESHOLD,
     owner_thread: None,
     run_active: false,
 });
@@ -891,6 +990,8 @@ fn with_objects<T>(f: impl FnOnce(&mut ObjectTable) -> T) -> T {
 /// program thread.
 pub(crate) fn clear_objects() {
     ACTIVITY.store(0, Ordering::Relaxed);
+    CYCLE_PASSES.store(0, Ordering::Relaxed);
+    CYCLE_CHECK_REQUESTED.store(false, Ordering::SeqCst);
     let current = std::thread::current().id();
     with_objects(|objects| {
         if let Some(live) = &mut objects.live {
@@ -903,8 +1004,33 @@ pub(crate) fn clear_objects() {
             reported.clear();
         }
         objects.made = 0;
+        objects.doubling_threshold = INITIAL_DOUBLING_THRESHOLD;
         objects.owner_thread = Some(current);
         objects.run_active = true;
+    })
+}
+
+/// Clears all tracked objects, holds, reported-cycle state and pass counters, marking no run
+/// active. Call before dropping a quiescent `Program` / `CompiledProgram` so no stale
+/// `TypeDescriptor` pointer remains in the registry.
+pub fn clear_tracked_objects() {
+    ACTIVITY.store(0, Ordering::Relaxed);
+    CYCLE_PASSES.store(0, Ordering::Relaxed);
+    CYCLE_CHECK_REQUESTED.store(false, Ordering::SeqCst);
+    with_objects(|objects| {
+        if let Some(live) = &mut objects.live {
+            live.clear();
+        }
+        if let Some(held) = &mut objects.held {
+            held.clear();
+        }
+        if let Some(reported) = &mut objects.reported {
+            reported.clear();
+        }
+        objects.made = 0;
+        objects.doubling_threshold = INITIAL_DOUBLING_THRESHOLD;
+        objects.owner_thread = None;
+        objects.run_active = false;
     })
 }
 
@@ -949,10 +1075,11 @@ fn check_thread(reference: *mut u8) {
 fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *const Location) {
     let thread = checking().then(|| std::thread::current().id());
     ACTIVITY.fetch_add(1, Ordering::Relaxed);
-    with_objects(|objects| {
+    let trigger_doubling = with_objects(|objects| {
         let ordinal = objects.made;
         objects.made += 1;
-        objects.live.get_or_insert_with(PointerMap::default).insert(
+        let live = objects.live.get_or_insert_with(PointerMap::default);
+        live.insert(
             reference as usize,
             ObjectRecord {
                 descriptor,
@@ -961,7 +1088,21 @@ fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *c
                 thread,
             },
         );
-    })
+        if live.len() >= objects.doubling_threshold {
+            // Advance threshold now so further allocations before the next safe point do not
+            // repeatedly interrupt; `report_new_cycles` refreshes it from the live count at the
+            // pass. Never analyze here because the caller has not initialized the object's fields.
+            objects.doubling_threshold =
+                live.len().saturating_mul(2).max(INITIAL_DOUBLING_THRESHOLD);
+            true
+        } else {
+            false
+        }
+    });
+    if trigger_doubling && !crate::reload::is_at_reload_points() {
+        CYCLE_CHECK_REQUESTED.store(true, Ordering::SeqCst);
+        crate::stack::interrupt();
+    }
 }
 
 /// Forgets an object that is destroyed, and what foreign code held of it. Out of line, like
@@ -1932,9 +2073,13 @@ fn cycle_lines(live: &[LiveObject], lines: &mut Vec<String>) {
 /// - **Live descriptors:** The owning `Program` / `CompiledProgram` (and its JIT modules holding
 ///   `TypeDescriptor`s and `TraceFieldTable`s) must still be alive for the duration of the call.
 pub fn report_new_cycles() -> Option<String> {
-    if !tracking_objects() || DESTRUCTION.with(|destruction| destruction.active.get()) {
+    if !tracking_objects()
+        || DESTRUCTION.with(|destruction| destruction.active.get())
+        || ANALYZING.with(Cell::get)
+    {
         return None;
     }
+    let _analyzing = AnalyzingGuard::enter();
     let current = std::thread::current().id();
     let (live, can_analyze) = with_objects(|objects| {
         let can_analyze = !objects.run_active || objects.owner_thread == Some(current);
@@ -1942,8 +2087,13 @@ pub fn report_new_cycles() -> Option<String> {
             return (Vec::new(), false);
         }
         let Some(table) = &objects.live else {
+            objects.doubling_threshold = INITIAL_DOUBLING_THRESHOLD;
             return (Vec::new(), true);
         };
+        objects.doubling_threshold = table
+            .len()
+            .saturating_mul(2)
+            .max(INITIAL_DOUBLING_THRESHOLD);
         let mut snapshot = Vec::with_capacity(table.len());
         for (&reference, record) in table.iter() {
             snapshot.push(LiveObject {
@@ -1959,6 +2109,7 @@ pub fn report_new_cycles() -> Option<String> {
         can_analyze,
         "report_new_cycles must run on the program thread or after the program has finished"
     );
+    CYCLE_PASSES.fetch_add(1, Ordering::Relaxed);
     if live.is_empty() {
         return None;
     }
