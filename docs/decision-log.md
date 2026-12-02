@@ -4,6 +4,19 @@ Major decisions by the owner (see [`north-star.md`](north-star.md)): those that 
 
 Newest first.
 
+## D-032 (2026-12-02): Live development cycle reporting with zero flag-off cost (D-024)
+
+Decided, built, adversarially reviewed across 5 rounds (3 in Groups 1–3 + 2 in Groups 4–5), and archived by `cycle-reports` (`72347ed4`); delivers the development-time reporting half of D-024 (no cycle collector, Gate 2).
+
+- **Read-only linear side-table analysis (D1)**: `prism-runtime/src/object.rs` snapshots live tracked objects as lightweight `Copy` `LiveObject` entries, computes inside reference counts via `FastTraceCtx` (writing **zero** count words and freeing **nothing**), treats any object with `refcount > inside_count` as an outside root, and expands part-closure shortcut edges (`via_part`) on demand for cycle paths, member/byte counts, and `'@Weak { ... }'` help without adding false SCC edges. Count-word bits 4–7 remain permanently reserved.
+- **Enabled by default in `--watch`, zero cost when off (D2, D5)**: measured `--watch` registry overhead on `todo/large` (~111k objects) at **+7.18%..+7.53%** first frame and **+0.001%..+0.65%** steady-state (under D5's 10% threshold), so cycle reporting is on by default in `prism run --watch` and `--check-allocations`. Normal runs without `--watch` or `--check-allocations` emit zero `TraceFieldTable` data (`FIELD_NAMES_FLAG` isolated in cache via `FORMAT_VERSION = 21`) and execute **+0 extra instructions** on releases, allocations, frees, and frames.
+- **Idle, doubling, on-demand, and exit triggers on the program thread (D2, D3, D4)**: in `--watch` and checked app runs (`prism-ui` & `prism-desktop`), `report_new_cycles()` runs strictly on the program thread at a quiescent boundary while `CompiledProgram` is alive: once 500 ms after any object or UI/reload activity (`record_object_activity()`), **0 passes / 0 wakeups** without activity in between, on demand via `cycles`, at exit (including `exitProcess`), and on live-object doubling in non-UI runs. Reports print each cycle once with `.property` names (`TraceFieldTable`) and `= help:` naming the last nullable class/interface property in the visible path or `'@Weak { ... }'` (`docs/guide/cycles.md`).
+- **Verified**: D1 pass on 111k live objects **34.4–41.9 ns/obj** clean / **35.3–37.1 ns/obj** with cycle (bound 50 ns/obj); flag-off `app_frame_timing` 8/8 alloc records equal & 14/14 latency targets met; 0 `compile_timing` instruction misses; all 3 study cycle shapes + cleared controls passing `PRISM_COUNTS_SAMPLE=all PRISM_INJECT=all` (6,962 tests passing).
+
+Rejected: incremental Bacon-Rajan release-path candidate recording (puts a branch on every release); writing counts during trial deletion; freeing cycles; running off-thread cycle scans concurrently with Prism code.
+
+Would reverse default-on in `--watch`: real apps showing >10% frame overhead from live-object registration (switches to opt-in flag cleanly).
+
 ## D-031 (2026-12-01): Kotlin property delegation (`by`), static `KProperty`, Compose state delegates, and `lazy`
 
 Decided, built, adversarially reviewed across 4 rounds, and archived by `property-delegation` (`8dcaf144`); recorded because `by` changes how users declare state and lazy properties across every Compose screen and model class (Gate 1).
