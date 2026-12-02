@@ -530,27 +530,27 @@ A closure's captured paths of one binding MUST be ordered by their steps, fields
 - **THEN** the closure captures the paths `p.x` then `p.y`, both borrowed
 
 ### Requirement: Closures Capture by Inferred Borrow
-A closure MUST borrow each path it captures that it does not own (see "Closures That Escape Own Their Captures" and "Closures That Outlive a Captured Binding Own It"): mutably when its body assigns, writes through or mutably borrows it or a part of it, or holds a closure capturing it mutably, and shared otherwise. The borrows MUST last from the closure's creation while its value is live, and conflicting uses of an overlapping place meanwhile MUST be rejected as for any borrow.
+A borrowing closure (written directly as the argument of an inline parameter; see "A Lambda Borrows Only as the Argument of an Inline Parameter") MUST borrow each path it captures: mutably when its body assigns, writes through or mutably borrows it or a part of it, or holds a closure capturing it mutably, and shared otherwise. The borrows MUST last for the call, and conflicting uses of an overlapping place meanwhile MUST be rejected as for any borrow.
 
 #### Scenario: Closures capture by inferred borrow
-- **WHEN** `struct User { var name: String }`, `fun greet(s: &String): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared, and a body declares `var u = User("a")` and runs `val f = { u.name = "z"; 1 }; greet(u.name); run(f)`, or `val g = { greet(u.name) }; greet(u.name); run(g)`, or `val h = { greet(u.name) }; u.name = "b"; run(h)`, or `val k = { u.name = "z"; 1 }; run(k); u.name = "b"`
-- **THEN** the borrow checker emits `E5003` at `u.name` in `greet(u.name)` after `f`, accepts `g`, emits `E5004` at `u.name` in the assignment after `h`, and accepts `k`, whose borrow ends when `run(k)` returns
+- **WHEN** `struct User { var name: String }`, `fun greet(s: &String): Int = 1`, `inline fun run(f: () -> Int): Int = f()`, and `inline fun with(f: () -> Int, x: Int): Int = f() + x` are declared and a body declares `var u = User("a")`
+- **THEN** `with({ u.name = "z"; 1 }, greet(u.name))` emits `E5003`, `with({ greet(u.name) }, greet(u.name))` passes, `with({ greet(u.name) }, if (true) { u.name = "b"; 0 } else 0)` emits `E5004`, and `run { u.name = "z"; 1 }; u.name = "b"` passes
 
 #### Scenario: Moving a captured variable while the closure is live
-- **WHEN** `fun take(s: String) {}`, `fun greet(s: &String): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared and `fun f(s: String) { val g = { greet(s) }; take(s); run(g) }` is checked
-- **THEN** the borrow checker emits `E5005` at `s` in `take(s)`
+- **WHEN** `struct Box { val n: Int }`, `fun take(b: Box) {}`, `fun peek(b: &Box): Int = b.n`, and `inline fun with(f: () -> Int, u: Unit): Int = f()` are declared and `fun f(b: Box) { with({ peek(b) }, take(b)) }` is checked
+- **THEN** the borrow checker emits `E5005` at `b` in `take(b)`
 
 #### Scenario: A nested closure makes the capture mutable
-- **WHEN** `fun run(f: () -> Int): Int = f()` and `fun print(n: &Int) {}` are declared and a body runs `var x = 1; val f = { run { x = 2; 1 } }; print(x); run(f)`
-- **THEN** the borrow checker emits `E5003` at `x` in `print(x)`, because the outer closure borrows `x` mutably for the inner one
+- **WHEN** `inline fun run(f: () -> Int): Int = f()`, `inline fun with(f: () -> Int, u: Unit): Int = f()`, and `fun print(n: &Int) {}` are declared and a body runs `var x = 1; with({ run { x = 2; 1 } }, print(x))`
+- **THEN** the borrow checker emits `E5003` at `x` in `print(x)`, because the outer borrowing closure borrows `x` mutably for the inner one
 
 #### Scenario: A closure borrowing a field leaves the others free
-- **WHEN** `struct User { var name: String }`, `struct Order { var user: User, var email: String }`, `fun greet(s: &String): Int = 1`, `fun show(u: &User): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared, and a body declares `var o = Order(User("a"), "b")` and runs `val f = { o.email = "z"; 1 }; greet(o.user.name); o.user.name = "c"; run(f)`, or `val g = { o.email = "z"; 1 }; greet(o.email); run(g)`, or `val h = { o.user.name = "z"; 1 }; show(o.user); run(h)`
-- **THEN** the borrow checker accepts `f`, whose closure borrows only `o.email`, emits `E5003` at `o.email` in `greet(o.email)` after `g`, and emits `E5003` at `o.user` in `show(o.user)` after `h`, because `o.user` contains the captured `o.user.name`
+- **WHEN** `struct User { var name: String }`, `struct Order { var user: User, var email: String }`, `fun greet(s: &String): Int = 1`, `fun show(u: &User): Int = 1`, `inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()`, and `inline fun with(f: () -> Int, x: Int): Int = f() + x` are declared and a body declares `var o = Order(User("a"), "b")`
+- **THEN** `pair({ o.email = "z"; 1 }, { greet(o.user.name); o.user.name = "c"; 1 })` passes, `with({ o.email = "z"; 1 }, greet(o.email))` emits `E5003`, and `with({ o.user.name = "z"; 1 }, show(o.user))` emits `E5003`
 
 #### Scenario: A closure writing through a mutable reference leaves the other fields free
-- **WHEN** `struct P { var x: Int, var y: Int }` and `fun run(f: () -> Int): Int = f()` are declared and `fun f(r: &mut P): Int { val g = { r.x += 1; r.x }; r.y = 5; return run(g) }` is checked
-- **THEN** the file passes `prism check`, because the closure borrows `r.x` mutably and the assignment writes `r.y`
+- **WHEN** `struct P { var x: Int, var y: Int }` and `inline fun pair(a: () -> Int, b: () -> Int): Int = a() + b()` are declared and `fun f(r: &mut P): Int = pair({ r.x += 1; r.x }, { r.y = 5; r.y })` is checked
+- **THEN** the file passes `prism check`, because the first borrowing closure borrows `r.x` mutably while the second writes `r.y`
 
 ### Requirement: Borrow Conflict Diagnostics Show the Borrow and Its Later Use
 A diagnostic of `E5003`, `E5004` or `E5005` MUST point at the conflicting access and name the place, and MUST list as related locations where the conflicting borrow was created and where it is used later, with ", in later iteration of loop" when that use is reached only through a loop's back edge. A borrow made by a closure MUST also label the use inside the closure that decided how it is captured, naming the path the closure captures.
@@ -693,96 +693,12 @@ A scalar part MUST be read at its position in the template, so a later part writ
 - **WHEN** `fun bump(r: &mut Int): Int { *r = r + 1; return r }` and `fun f(): String { var n = 1; return "$n ${bump(&mut n)} $n" }` are checked
 - **THEN** the file typechecks and borrow-checks successfully, the first part reading `n` before `bump` writes it
 
-### Requirement: Closures That Escape Own Their Captures
-A closure whose value may escape MUST own every path it captures (see `ownership`). A value escapes when it is returned from a function, closure or default value, initializes a top-level `val`, is stored in a struct field, an enum payload or a box, is written through a reference or to a field, is assigned to a captured variable, is passed for a generic parameter or an `escaping` parameter, or is captured by value by another closure, also after flowing through locals, nullables and branches.
-
-#### Scenario: Escaping closures own their captures
-- **WHEN** `struct Button { val onClick: () -> Int }` and `fun greet(s: &String): Int = 1` are declared, and `fun f(s: String): () -> Int = { greet(s) }`, `fun g(s: String): Button = Button({ greet(s) })`, `fun h(slot: &mut (() -> Int), s: String) { *slot = { greet(s) } }` and `fun m(a: Int, p: () -> Int = { a }): Int = p()` are checked
-- **THEN** the file passes `prism check`, and each closure owns what it captures
-
-#### Scenario: A closure bound to a local first
-- **WHEN** `struct Button { val onClick: () -> Int }` and `fun greet(s: &String): Int = 1` are declared and `fun f(s: String): Button { val h = { greet(s) }; val k: (() -> Int)? = h; return Button(k ?: { 0 }) }` is checked
-- **THEN** the file passes `prism check`, and the closure `{ greet(s) }` owns `s`, because its value reaches the field through `h`, the nullable `k` and the `?:`
-
-#### Scenario: Boxed and generic closures own their captures
-- **WHEN** `fun <T> keep(x: T): T = x`, `struct Box<T>(val v: T)` and `fun greet(s: &String): Int = 1` are declared, and `fun f(s: String): Int { val g = keep({ greet(s) }); return g() }`, `fun h(s: String): Int { val b = Heap({ greet(s) }); return 1 }`, `fun k(s: String): Box<() -> Int> = Box({ greet(s) })`, `fun m(): Heap<() -> Int> = Heap({ 2 })` and `fun n(): Int = keep({ 1 })()` are checked
-- **THEN** the file passes `prism check`, the closures of `f`, `h` and `k` own `s`, and those of `m` and `n` capture nothing
-
-#### Scenario: A nested closure captured by an escaping one
-- **WHEN** `fun greet(s: &String): Int = 1` is declared and `fun f(s: String): () -> Int { val inner = { greet(s) }; return { inner() + 1 } }` is checked
-- **THEN** the file passes `prism check`: the returned closure owns `inner`, so `inner` escapes and owns `s`
-
-#### Scenario: A closure passed to an unmarked parameter keeps borrowing
-- **WHEN** `fun <T> remember(calc: () -> T): T = calc()`, `fun run(f: () -> Int): Int = f()`, `fun take(s: String) {}` and `fun greet(s: &String): Int = 1` are declared and `fun f(s: String) { run { greet(s) }; remember { greet(s) }; take(s) }` is checked
-- **THEN** the file passes `prism check`, because neither closure escapes, so both borrow `s`
-
-#### Scenario: An escaping closure copies the field it reads
-- **WHEN** `struct Todo { val id: Int, val title: String }` and `struct Button { val onClick: () -> Int }` are declared and `fun f(t: &Todo): Button = Button({ t.id * 2 })` is checked
-- **THEN** the file passes `prism check`, and the closure owns a copy of `t.id`
-
 ### Requirement: Capture Modes Are Decided From the Source
-The type checker MUST decide which captures a closure owns from the source, flow-insensitively, in time linear in the body: a closure stored in a local binding MUST own its captures when that binding, or a binding it flows into, is used at an escaping position anywhere in its body, whichever closure it holds there. The typed tree MUST record each capture's mode.
+The type checker MUST decide whether a lambda borrows or owns its captures from where the lambda is written: the argument of an inline parameter borrows, every other lambda owns. The decision MUST cost one lookup of the callee's declared modifiers per lambda, and MUST NOT follow the lambda's value through bindings. The typed tree MUST record each capture's mode.
 
 #### Scenario: A variable that may escape owns every closure stored in it
-- **WHEN** `fun store(f: escaping () -> Int): Int = 1`, `fun take(s: String) {}` and `fun greet(s: &String): Int = 1` are declared and `fun f(s: String): Int { var h = { greet(s) }; h(); h = { 0 }; store(h); take(s); return 1 }` is checked
-- **THEN** the borrow checker emits `E5001` at `s` in `take(s)`, with a related location at the closure `{ greet(s) }` labelled "value moved into closure here" and one at `h` in `store(h)` labelled "the closure owns its captures because it is passed to an escaping parameter here"
-
-### Requirement: Closures That Outlive a Captured Binding Own It
-A closure stored, directly or through other bindings, in a binding declared outside the block that declares one of its captures MUST own that capture, and MUST keep borrowing its other captures unless its value escapes. The type checker MUST decide this from the blocks the bindings are declared in, whether or not the closure is used after the captured binding's block ends. A closure MUST NOT own a capture for any other reason, so a conflicting use of a borrowed capture stays a borrow error.
-
-#### Scenario: A closure kept past a block
-- **WHEN** `fun greet(s: &String): Int = 1` is declared and `fun f(c: Bool): Int { var h: () -> Int = { 0 }; if (c) { val s = "a"; h = { greet(s) } }; return h() }` is checked
-- **THEN** the file passes `prism check`, and the closure owns `s`
-
-#### Scenario: Only the outlived capture is owned
-- **WHEN** `fun greet(s: &String): Int = 1` is declared and `fun f(): Int { var count = 0; var h: () -> Int = { 0 }; var i = 0; while (i < 3) { val s = "a"; h = { count += 1; greet(s) }; i += 1 }; h(); return count }` is checked
-- **THEN** the file passes `prism check`: the closure owns `s`, which ends with each iteration, and borrows `count` mutably
-
-#### Scenario: A closure stored outside a binding's block owns it
-- **WHEN** `fun take(s: String) {}` and `fun greet(s: &String): Int = 1` are declared and `fun f(c: Bool): Int { var h: () -> Int = { 0 }; if (c) { val s = "a"; h = { greet(s) }; h(); take(s) }; return 1 }` is checked
-- **THEN** the borrow checker emits `E5001` at `s` in `take(s)`, with a related location at the closure labelled "value moved into closure here" and one at the assignment to `h` labelled "the closure is stored here, in a variable that outlives 's'"
-
-#### Scenario: A conflict does not make a closure own its capture
-- **WHEN** `fun take(s: String) {}`, `fun greet(s: &String): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared and `fun f(s: String) { val g = { greet(s) }; take(s); run(g) }` is checked
-- **THEN** the borrow checker emits `E5005` at `s` in `take(s)`, as it does for any closure that borrows `s`
-
-### Requirement: Escaping Parameters Keep Function Values
-A parameter declared `escaping` MUST hold a function value that holds no borrow: inside its function it MAY be stored, returned, boxed, passed to an `escaping` or generic parameter or captured by an escaping closure. Passing a value to it MUST make that value escape. An unmarked function-typed parameter MUST NOT escape, and MUST be rejected with `EscapingClosure` (`E5007`) when it does.
-
-#### Scenario: Storing an escaping parameter
-- **WHEN** `struct Button { val label: String, val onClick: () -> Unit }` is declared and `fun button(label: String, onClick: escaping () -> Unit): Button = Button(label, onClick)` and `fun later(f: escaping () -> Int): () -> Int = f` are checked
-- **THEN** the file passes `prism check`
-
-#### Scenario: An unmarked parameter cannot escape
-- **WHEN** `struct Button { val onClick: () -> Int }` and `fun <T> keep(x: T): T = x` are declared, and `fun k(p: () -> Int): () -> Int = p`, `fun g(p: () -> Int): Button = Button(p)`, `fun h(p: () -> Int): Int = keep(p)()` and `fun m(p: () -> Int): () -> Int = { p() }` are checked
-- **THEN** the borrow checker emits `E5007` for each: for `k`, `g` and `h` saying that the parameter `p` cannot escape, and for `m` that a closure that captures the parameter `p` cannot escape, each with help suggesting to declare `p` as `escaping`
-
-#### Scenario: A closure passed to an escaping parameter
-- **WHEN** `fun store(f: escaping () -> Int): Int = 1` and `fun greet(s: &String): Int = 1` are declared and `fun f(s: String): Int = store { greet(s) }` is checked
-- **THEN** the file passes `prism check`, and the closure owns `s`
-
-### Requirement: Escaping Function Values Hold No Borrows
-A value whose type contains a function type MUST NOT escape when it may hold a borrow: a closure owning a reference, a borrowing closure or an unmarked function-typed parameter, or such a parameter itself. The borrow checker MUST reject it with `EscapingClosure` (`E5007`). A closure without captures, or owning only values that hold no borrow, such as copies of paths read through references, MAY escape.
-
-#### Scenario: An escaping closure capturing a reference
-- **WHEN** `struct Button { val onClick: () -> Int }` and `fun greet(s: &String): Int = 1` are declared and `fun f(r: &String): () -> Int = { greet(r) }` and `fun g(r: &String): Button = Button({ greet(r) + 1 })` are checked
-- **THEN** the borrow checker emits `E5007` for each, saying that a closure that captures the reference `r` cannot escape
-
-#### Scenario: A closure without captures may escape
-- **WHEN** `struct Button { val onClick: () -> Int }` and `fun run(f: () -> Int): Int = f()` are declared, and `fun f(): () -> Int = { 1 }`, `fun g(): Button = Button({ 2 })` and `fun h(s: String): Int = run { s.clone(); 3 }` are checked
-- **THEN** the file passes `prism check`
-
-#### Scenario: Escaping through an escaping parameter
-- **WHEN** `fun store(f: escaping () -> Int): Int = 1` and `fun greet(s: &String): Int = 1` are declared, and `fun f(r: &String): Int = store { greet(r) }` and `fun g(p: () -> Int): Int = store(p)` are checked
-- **THEN** the borrow checker emits `E5007` at the closure in `f`, labelled "passed to an escaping parameter here", and at `p` in `g`
-
-#### Scenario: An escaping closure copying through a reference
-- **WHEN** `struct Todo { val id: Int, val title: String }` and `struct Button { val onClick: () -> Int }` are declared, and `fun f(r: &Int): () -> Int = { r }`, `fun g(t: &Todo): Button = Button({ t.id + 1 })` and `fun h(t: &Todo): () -> Int = { t.title.length }` are checked
-- **THEN** the borrow checker accepts `f` and `g`, whose closures copy an `Int` read through the reference, and emits `E5007` for `h`, whose closure owns the reference `t` because `t.title` is not `Copy`
-
-#### Scenario: Paths that a closure cannot copy keep the reference
-- **WHEN** `struct Todo { val id: Int, val title: String }` and `struct Counter { var n: Int }` are declared and `fun f(c: &Counter): () -> Int = { c.n }` and `fun g(t: &mut Todo): () -> Int = { t.id }` are checked
-- **THEN** the borrow checker emits `E5007` for each, because `n` is a `var` field read through a reference and `t` is a mutable reference, so each closure owns the reference itself
+- **WHEN** `inline fun run(f: () -> Int): Int = f()` is declared and `fun f(a: Int): Int { val g = { a + 1 }; return run(g) }` is checked and `prism dump-typed-tree` runs
+- **THEN** `g`'s lambda records a copy of `a` although `g` is only passed to an inline parameter: a lambda bound to a variable owns its captures wherever the variable goes
 
 ### Requirement: A Closure Returns No Borrow of What It Owns
 In a closure's body, a returned borrow of a capture the closure owns MUST be rejected with `DanglingBorrowReturn` (`E5008`), naming the capture as owned by the closure. A borrow of a capture the closure borrows follows "Function Types Elide by the Same Rules".
@@ -797,17 +713,6 @@ A call of a function value MUST only read it: it MUST NOT move it, and MAY be ma
 #### Scenario: Calling a stored handler through a borrow
 - **WHEN** `struct Button { val onClick: () -> Int }` is declared and `fun fire(b: &Button): Int = b.onClick() + b.onClick()` and `fun twice(h: escaping () -> Int): Int { val a = h(); return a + h() }` are checked
 - **THEN** the file passes `prism check`
-
-### Requirement: Implicit Closure Parameters Borrow and Escape Like Declared Ones
-The borrow checker MUST treat a closure's implicit `it` exactly as the declared parameter of `{ it -> ... }`: a reference `it` follows the elision rules of the closure's function type, and an `it` whose parameter is not `escaping` MUST NOT be kept (`E5007`, naming the parameter `it`).
-
-#### Scenario: A closure returning its implicit reference parameter
-- **WHEN** `fun app(g: (&Int) -> &Int): Int = 1` is declared and `fun f(): Int = app { it }` and `fun h(): Int { val n = 1; return app { if (it > 0) it else &n } }` are checked
-- **THEN** the borrow checker accepts `f` and emits `E5009` at `&n` in `h`, because the closure's result is tied to its parameter `it` only
-
-#### Scenario: An implicit function-typed parameter escapes only when escaping
-- **WHEN** `fun keepIt(f: escaping () -> Unit) {}`, `fun register(r: (escaping () -> Unit) -> Unit) {}` and `fun now(r: (() -> Unit) -> Unit) {}` are declared, and `fun f() { register { keepIt(it) } }` and `fun h() { now { keepIt(it) } }` are checked
-- **THEN** `f` passes `prism check`, and the borrow checker emits `E5007` for `h`, saying that the parameter `it` cannot escape
 
 ### Requirement: Receivers of Function Values Are Borrowed Like Extension Receivers
 The receiver of a call of a receiver function value MUST be borrowed as its parameter's type says: in `f(r, a)` as any `&T` or `&mut T` argument (implicitly for a shared receiver, with `&mut` written for a mutable one); in `r.f(a)` as the receiver of a `fun` or `mut fun` extension, looking through `&`, `&mut` and `Heap<T>` layers, a mutable receiver being a mutable place (`E4003` otherwise); and in `f(a)` as a reborrow of the innermost `this`.
@@ -920,11 +825,11 @@ Equality glue and clone glue MUST hold a shared access to each guarded field the
 - **THEN** stderr is `IllegalStateException: field accessed while borrowed` located at `G.boxed.items` in the hook, and the exit status is 101
 
 ### Requirement: A Function Value Called in a Guarded Field Holds an Access
-A call of a function value held in a guarded field, or in a place reached through one, MUST hold the shared accesses a borrow of the value would take, from after its arguments are evaluated to the end of the call when its result holds no borrow.
+A `var` field of function type is a shared counted object (as for `String` and words), so it is not guarded; calling a function value read from a field, cell, element, or top-level binding MUST hold a share of the function value for the call so replacing the place while the closure runs leaves the running closure alive until the call returns.
 
 #### Scenario: Replacing a closure while it runs
-- **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs
-- **THEN** stderr is `IllegalStateException: field accessed while borrowed` and the location of `G.f` in the closure's assignment, and the exit status is 101: the write would free the closure running, and `s` with it
+- **WHEN** `struct H { var f: () -> Unit }` and `val G: H = H({ println("a") })` are declared and `fun main() { val s = "x" + "y"; G.f = { G.f = { println("b") }; println(s) }; G.f() }` runs with `--check-allocations`
+- **THEN** it prints `xy`, exits with status 0, and frees the replaced closure and `s` cleanly after the call returns
 
 ### Requirement: A Replaced Value Is Dropped After the Write
 A write of a value reached through a reference MUST store the new value before the old one is dropped, so that a drop hook reaching the place through another reference sees the new value, and clearing a list MUST empty it before its elements are dropped. An access the write holds lasts through the drop, so a hook borrowing the field being written ends the program with `field accessed while borrowed`.
@@ -1085,83 +990,24 @@ A reference argument of a composable call that is not a string ("Strings Given t
 - **WHEN** `struct Profile { var name: String = "Ada" }` is declared and `compose fun Screen() { val profile = remember { Profile() }; Text(profile.name) }` is shown by `runApp(width = 200, height = 100) { Screen() }` in a headless run whose script dumps
 - **THEN** the dump shows the text `"Ada"`, and the exit status is 0: the composition keeps a reference to the string the `var` field holds
 
-### Requirement: Closures Kept by the Composition Capture What Outlives Them
-A function value given to a function-reference parameter of a composable, and a closure literal in a composable body given to one of any callee, MUST be kept by the composition, capturing each path by the first rule that applies: a `Copy` path of `val` fields by copy, a durable place by pointer, a path reaching an `Rc` after its last non-durable step by share, an owned local by move; a `var` local MUST be `E4028`, anything else `E4037`.
-
-#### Scenario: What a row's callbacks capture
-- **WHEN** `struct Todo { val id: Int, var done: Bool }`, `struct TodoList { val items: SnapshotStateList<Rc<Todo>> }`, `fun TodoList.remove(id: Int) { }`, `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Screen(list: &TodoList) { for (todo in list.items) { Button(onClick = { list.remove(todo.id) }); Button(onClick = { todo.done = true }) } }` are checked
-- **THEN** the file typechecks: the first closure captures a pointer to `list` and a copy of `todo.id`, and the second a share of the `Rc` `todo` names
-
-#### Scenario: A closure capturing an element of a state's list rejected
-- **WHEN** `struct Todo { val id: Int, var done: Bool }`, `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Screen(items: &SnapshotStateList<Todo>) { for (todo in items) { Button(onClick = { todo.done = true }) } }` are checked
-- **THEN** the type checker emits `E4037` at the capture of `todo`, saying that it may not outlive the composition, labelling the borrow returned by `next`, with help suggesting `List<Rc<T>>`
-
-#### Scenario: A modifier's callback in a composable body is kept
-- **WHEN** `struct Model { var n: Int }`, `fun Model.inc() { n += 1 }` and `compose fun Card(model: &Model) { Box(modifier = Modifier.size(20.dp).clickable { model.inc() }) { } }` are checked, importing the toolkit
-- **THEN** the file typechecks: the closure given to the plain function `clickable` is kept by `Card`'s group and captures a pointer to `model`
-
-### Requirement: The Composition Keeps No Unmarked Function-Typed Parameter
-A value the composition keeps for a call, a closure kept as above or a value moved into the composition for a reference argument, MUST NOT hold an unmarked by-value parameter of function type, or of a nullable function type, of the enclosing function or lambda: given whole, captured by the kept closure, or reached through locals and closures that took it. Such a parameter may hold a closure whose environment is in its caller's frame ("Escaping Parameters Keep Function Values"), which ends with the call, while the composition calls what it keeps after the call returns. It MUST be rejected with `EscapingClosure` (`E5007`) at the kept value, labelling the capture that holds the parameter and the parameter, with a note that the composition keeps the value after the call and help to declare the parameter as a function reference (`onPick: &() -> Unit`, `(&() -> Unit)?` for a nullable one), which the caller's composition keeps. A function reference parameter and an `escaping` one MAY be kept, and an unmarked one MAY be called, passed on by value and captured by closures that are not kept.
-
-#### Scenario: A callback parameter kept by the composition rejected
-- **WHEN** `compose fun Row(onPick: () -> Unit) { Button(onClick = { onPick() }) { Text("x") } }` and `compose fun Screen() { val labels = remember { mutableStateOf(0) }; Column { Text("${labels.value}"); Row { labels.value = 5 } } }` are declared and `fun main() { runApp(width = 400, height = 300) { Screen() } }` runs headless under `--check-allocations` with the script `click 20 30` twice, importing the toolkit; and in other forms `Row` gives `onPick` whole to `Button`, to a composable taking `&() -> Unit`, through a local or a local closure, to `Modifier.clickable { onPick() }` or `SideEffect { onPick() }`, takes `(() -> Unit)?`, or forwards it by value through two composables to one that keeps it, or a composable's `content: @Composable () -> Unit` is given to a composable taking `&@Composable () -> Unit` that restarts alone, and `Row` is called in a branch, a `key`, a loop or a composable that restarts alone or is skipped
-- **THEN** the program does not compile, and the exit status is 1: the borrow checker emits `E5007` at the kept value (the closure, or the parameter given whole), labelling the capture of `onPick` and the parameter, with help to declare it as `onPick: &() -> Unit`; before, the click called a closure whose environment was in `Screen`'s ended frame
-
-#### Scenario: A callback parameter called during the call runs
-- **WHEN** `compose fun Row(onPick: () -> Unit) { onPick(); Button(onClick = { println("pressed") }) { Text("pick") } }` is called as `Row { println("pick $s") }` by a screen holding `val s = "a" + "b"`, in a headless app under `--check-allocations` whose script clicks `"pick"`, then a button that recomposes the screen, then `"pick"` again
-- **THEN** stdout is `pick ab`, `pressed`, `pick ab` and `pressed`, one per line, and the exit status is 0: the parameter is called while its caller's frame is live, and nothing keeps it
-
-#### Scenario: A callback declared as a function reference is kept
-- **WHEN** the program of "A callback parameter kept by the composition rejected" declares `compose fun Row(onPick: &() -> Unit)`, and its script clicks `"x"`, dumps, and clicks `"x"` again
-- **THEN** the dump shows the text `5`, and the exit status is 0: the caller's group keeps the closure, which captures a pointer to the remembered state
-
-### Requirement: Values Built From Callbacks Hold Them
-A call returning a keeper (a `@Keeper` struct: `Composition`, `Modifier`) MUST hold the borrows of every argument that is or holds a reference, receiver included, by the callee's signature. Such a keeper MUST be checked as any value holding borrows (`E5006`, `E5008`); stored in a field, payload, box, list, state or top-level value, or given to a generic or `escaping` parameter, it MUST be `E5007`; given to a composable, its borrows MUST be durable (`E4037`).
-
-#### Scenario: A remembered modifier with a callback rejected
-- **WHEN** `compose fun A() { val c = remember { mutableStateOf(0) }; val m = remember { Modifier.clickable { c.value += 1 } } }` and `compose fun B(onClick: &() -> Unit) { val m = remember { Modifier.clickable(onClick = onClick) } }` are checked, importing the toolkit
-- **THEN** the borrow checker emits `E5008` in `A`, the calculation returning a borrow of its own closure, and `E5007` in `B`, a modifier holding a borrow given to `remember`'s result
-
-#### Scenario: A helper forwarding a callback into a modifier
-- **WHEN** `fun Modifier.selectable(onSelect: &() -> Unit): Modifier = clickable(onClick = onSelect)` and `fun Modifier.wrapped(onSelect: &() -> Unit): Modifier = clickable { onSelect() }` are checked, importing the toolkit
-- **THEN** the borrow checker accepts `selectable`, whose result is tied to `onSelect`, and emits `E5008` for `wrapped`, which returns a borrow of its own closure
-
-### Requirement: Keepers Given by Reference or Captured Hold Durable Borrows
-A keeper given to a reference parameter of a composable, or taken by a closure the composition keeps, MUST hold durable borrows only (`E4037` otherwise), as one given by value. A keeper local given by reference MUST be moved into the composition, never lent from the frame.
-
-#### Scenario: A modifier given by reference is moved into the composition
-- **WHEN** `compose fun Card(m: &Modifier, t: &MutableState<Int>) { println("card ${t.value}"); Box(modifier = m) { } }` and `compose fun Screen() { val t = remember { mutableStateOf(0) }; val m = Modifier.size(50.dp).padding(3.dp); Card(m, t); Box(modifier = Modifier.size(20.dp).clickable { t.value += 1 }) { } }` run headless through `runApp { Screen() }` under `--check-allocations`, with the script `click 10 10` and `dump tree`
-- **THEN** stdout is `card 0`, `card 1` and a tree whose first box shows `size(50x50) padding(3)`, and the exit status is 0: the local `m` is moved into the composition, so `Card` restarted alone reads the kept modifier, not the screen's ended frame
-
-#### Scenario: A modifier holding a local's callback rejected
-- **WHEN** `compose fun Card(m: &Modifier) { Box(modifier = m) { } }` and `compose fun Show(onShow: &() -> Modifier) { Box(modifier = onShow()) { } }` are declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; Card(Modifier.clickable(onClick = cb)) }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; val m = Modifier.clickable(onClick = cb); Show(onShow = { m }) }` are checked, importing the toolkit
-- **THEN** the type checker emits `E4037` in `A` at the modifier given to `Card` and in `B` at the capture of `m`, each labelling the local `cb`, with help to write the callback in the call that makes the modifier or take it as a function reference parameter
-
-### Requirement: Keepers Made Through Function Values Hold What They Borrow
-A keeper returned by a call of a function value, or by a call given a function value by value, MUST hold what that function value borrows; given to a composable, those borrows MUST be durable (`E4037`).
-
-#### Scenario: A modifier made through a function value rejected
-- **WHEN** `fun make(f: () -> Modifier): Modifier = f()` is declared and `compose fun A(n: Int) { val text = "t $n"; val cb = { println(text) }; val f: () -> Modifier = { Modifier.clickable(onClick = cb) }; Box(modifier = f()) { } }` and `compose fun B(n: Int) { val text = "t $n"; val cb = { println(text) }; Box(modifier = make { Modifier.clickable(onClick = cb) }) { } }` are checked, importing the toolkit
-- **THEN** the type checker emits `E4037` at the modifier of each `Box`, labelling the local `f` in `A` and the capture of `cb` in `B`, locals of the composable that end with its call
-
 ### Requirement: Compositions Hold the Borrows of Their Content
-A closure given to a by-value function parameter of a `@DrivesComposition` function MUST own its environment and MAY hold borrows, which the keeper the call returns or writes through MUST hold, checked as any borrow (`E5003`, `E5005`, `E5006`, `E5008`). A keeper holding borrows stored in a field, payload, box, list, state or top-level value, or passed to a generic or `escaping` parameter, MUST be `E5007`.
+A closure given to a by-value function parameter of a `@DrivesComposition` function MUST be an owning closure like any other: it owns every capture (sharing objects, copying `Copy` values, moving single-owner values, and rejecting references with `E4037`), so the returned `Composition` holds no borrows of the caller's frame and MAY be stored in structs, classes, or returned freely.
 
 #### Scenario: A composition keeps its state borrowed
-- **WHEN** `compose fun Screen(s: &MutableState<Int>) { println(s.value) }` and `fun consume(s: MutableState<Int>) {}` are declared and `fun main() { val s = mutableStateOf(0); val c = composition { Screen(s) }; consume(s); c.recompose() }` is checked
-- **THEN** the borrow checker emits `E5005` at `s` in `consume(s)`, labelling the content's borrow of `s` and the later use of `c`
+- **WHEN** `compose fun Screen(s: MutableState<Int>) { println(s.value) }` and `fun consume(s: MutableState<Int>) { s.value += 1 }` are declared and `fun main() { val s = mutableStateOf(0); val c = composition { Screen(s) }; consume(s); println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** it prints `0`, `1`, `true` and exits with status 0: a state is a shared object, so the composition and `consume` each hold a reference
 
 #### Scenario: A composition returned with the content it was given
-- **WHEN** `fun show(): Composition = composition { println("shown") }` and `fun watch(s: &MutableState<Int>): Composition = composition { println(s.value) }` are declared and `fun main() { val c = show(); println(c.recompose()); val s = mutableStateOf(1); val w = watch(s); s.value = 2; println(w.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `shown`, `false`, `1`, `2` and `true`, one per line, and the exit status is 0
+- **WHEN** `fun show(): Composition = composition { println("shown") }` is declared and `fun main() { val c = show(); println(c.recompose()) }` runs with `--check-allocations`
+- **THEN** stdout is `shown` and `false`, one per line, and the exit status is 0
 
 #### Scenario: New content holding borrows given to a composition in a local
 - **WHEN** `compose fun Show(s: &String) { println(s) }` is declared and `fun main() { val a = "x" + "y"; val b = "z" + "w"; val c = composition { Show(a) }; c.setContent { Show(b) }; println(c.recompose()) }` runs with `--check-allocations`
-- **THEN** stdout is `xy`, `zw` and `false`, one per line, and the exit status is 0: the composition in a local holds the borrows of both contents
+- **THEN** stdout is `xy`, `zw` and `false`, one per line, and the exit status is 0: the composition's contents capture the strings by share
 
 #### Scenario: Storing a composition that holds borrows rejected
-- **WHEN** `struct App { val c: Composition }` is declared and `fun main() { val s = mutableStateOf(0); val app = App(composition { println(s.value) }) }` is checked
-- **THEN** the borrow checker emits `E5007` at the composition stored in `App`, saying that a composition holding borrows of its content cannot be stored there
+- **WHEN** `struct Counter(val n: Int, val name: String)`, `struct App { val c: Composition }` and `fun show(s: &Counter) { println(s.name) }` are declared and `fun main() { val s = Counter(0, "c"); val app = App(composition { show(s) }) }` runs with `--check-allocations`
+- **THEN** the program is accepted, prints `c`, reports no live allocation, and exits with status 0: the content closure moves `s` into itself rather than holding a borrow of `main`
 
 ### Requirement: Observable Reads Are Durable
 The result of a call of a function or getter annotated `@ObservableRead` (standard-library, "Observable Reads") MUST be a durable root for composable arguments and the captures of kept closures, whatever its receiver, with the steps below it classified as for any durable place. A borrow returned by any other call MUST stay not durable (`E4037`).
@@ -1250,13 +1096,6 @@ A value of class type given to a composable's parameter of class type MUST be an
 - **WHEN** `class Todo(val id: Int)` and `@Composable fun Row(todo: Todo) { println(todo.id) }` are declared and `fun main() { val items = mutableStateListOf(Todo(1), Todo(2)); val c = composition { for (t in items) { key(t.id) { Row(t) } } } }` runs with `--check-allocations`
 - **THEN** stdout is `1` and `2`, one per line, and the exit status is 0
 
-### Requirement: Closures the Composition Keeps Capture Class Values by Reference
-A closure the composition keeps ("Closures Kept by the Composition Capture What Outlives Them") MUST capture a path through a class value by the first rule that applies: a `Copy` path of `val` properties by copy; a durable place by pointer; otherwise a reference to the first class value on the path that no `var` property precedes, through which it reads the rest when it runs. A `var` local MUST stay `E4028`. No capture MUST be `E4037` because its type is a class.
-
-#### Scenario: A row's callbacks capture their item
-- **WHEN** `class Todo(val id: Int) { var done: Boolean = false; fun toggle() { done = !done } }`, `class TodoList { var removed: Int = 0; fun remove(todo: Todo) { removed = todo.id } }`, `@Composable fun Button(onClick: &() -> Unit) { onClick() }` and `@Composable fun Row(todo: Todo, list: TodoList) { Button(onClick = { todo.toggle() }); Button(onClick = { list.remove(todo) }) }` are declared and `fun main() { val t = Todo(3); val l = TodoList(); val c = composition { Row(t, l) }; println(t.done); println(l.removed) }` runs with `--check-allocations`
-- **THEN** stdout is `true` and `3`, one per line, and the exit status is 0: each closure holds references to the objects it names
-
 ### Requirement: A Var String Field Is Not Guarded
 A `var` field or property whose declared type is `String` or `String?` MUST NOT be guarded: reading, borrowing or writing it MUST take no access and never raise `field accessed while borrowed`. A write MUST compute the new value first and run no program code between releasing the old reference and storing it. Another field that is not `Copy` MUST stay guarded, one of a struct's or a function's type parameter included, except a field of word type ("A Var Field of Word Type Is Not Guarded").
 
@@ -1294,13 +1133,6 @@ A string given to a reference parameter of a composable MUST be passed as its ad
 - **WHEN** `compose fun Label(s: &String) { println("label") }` and `compose fun Screen(n: &MutableState<Int>) { Label("n is ${n.value / 10}") }` are declared and `fun main() { val n = mutableStateOf(1); val c = composition { Screen(n) }; n.value = 2; c.recompose(); n.value = 10; c.recompose() }` runs with `--check-allocations`
 - **THEN** stdout is `label` and `label`: the second pass makes an equal string, which leaves `Label` skipped, and the third makes another one
 
-### Requirement: Closures the Composition Keeps Capture Strings by Pointer or by Share
-A closure the composition keeps (`references`, "Kept Closures") MUST capture a string by pointer when its place is durable and by a reference to the string otherwise, never `E4037` or `E4028` for being a string. Two such closures with the same code MUST be equal when each string capture equals the other's by `==`.
-
-#### Scenario: A handler that captures a local string
-- **WHEN** `compose fun Row(onClick: &() -> Unit) { println("row") }` and `compose fun Screen(n: &MutableState<Int>) { val label = "item ${n.value / 10}"; Row(onClick = { println(label) }) }` are declared and `fun main() { val n = mutableStateOf(1); val c = composition { Screen(n) }; n.value = 2; c.recompose() }` runs with `--check-allocations`
-- **THEN** stdout is `row`, once: the second pass builds a handler whose captured string equals the kept one's, so `Row` is skipped
-
 ### Requirement: A Var Field of Word Type Is Not Guarded
 A `var` field or property whose declared type is a word, `Any`, `Any?`, or a class's or an interface's type parameter or its nullable, MUST NOT be guarded, as a `var` string field is not: reading, borrowing or writing it MUST take no access and MUST never raise `field accessed while borrowed`. A by-value read of it MUST take a share of the word (`ownership`, "A Place of Word Type Is Read by Sharing").
 
@@ -1318,3 +1150,21 @@ A shared borrow of a `var` field of word type, written or implicit (an argument,
 #### Scenario: A loop that reads and writes a word property
 - **WHEN** `class Pet(val id: Int)` and `class Box<T>(var value: T)` are declared and a `main` adds `0..4` into a `Box(0)` by `b.value = b.value + i`, reads and replaces a `Box<Pet?>` three times in a `while` loop printing `previous?.id ?: -1`, and reads and replaces a `Box<Any>` holding a `Pet` three times in a `for` loop printing `held is Pet`, with `--check-allocations`
 - **THEN** stdout is `10`, `-1`, `0`, `1`, `true`, `false` and `false`, one per line, and the exit status is 0
+
+### Requirement: A Lambda Borrows Only as the Argument of an Inline Parameter
+A lambda written as the argument of an inline parameter (`function-values`, "Inline Parameters Are Called, Not Kept") MUST borrow each path it captures, mutably when it writes it, for the call. Every other lambda MUST own what it captures: a copy of a `Copy` value, a share of an object, a cell for a written `var`. The kind MUST follow from the callee's declared modifiers alone, never from a body.
+
+#### Scenario: A lambda of an inline function writes its caller's variable
+- **WHEN** `inline fun twice(f: () -> Unit) { f(); f() }` is declared and `fun main() { var n = 0; twice { n += 1 }; println(n) }` runs with `--check-allocations`
+- **THEN** it prints `2`, allocates nothing for `n` or the lambda, and exits with status 0
+
+#### Scenario: A lambda bound to a local owns its captures
+- **WHEN** `fun main() { var n = 0; val bump = { n += 1 }; bump(); n += 10; bump(); println(n) }` runs
+- **THEN** it prints `12`: `n` is one variable for the lambda and its scope
+
+### Requirement: An Owning Lambda Captures No Borrow
+A lambda that owns its captures MUST NOT capture a reference `&T` or `&mut T`, nor a place a reference lends: it MUST be `E4037`, with help naming `class`, since such a lambda may be kept past the borrow.
+
+#### Scenario: A kept lambda capturing a reference rejected
+- **WHEN** `struct Counter { var n: Int }` is declared and `fun f(c: &mut Counter): () -> Unit = { c.n += 1 }` is checked
+- **THEN** the type checker emits `E4037` at `c`, with help naming a class

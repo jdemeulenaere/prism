@@ -492,27 +492,12 @@ The backend MUST check each instance it compiles as it checks every other body, 
 - **WHEN** `lib/run.prism` declares `public fun <T> later(x: T): Int { val g: Widget? = null; return 1 }`, with no declaration of `Widget`, and `app/main.prism` imports `/lib/run` and declares `fun main() { println(later(1)); println(later(true)) }`
 - **THEN** `prism check app/main.prism` passes, and `prism run app/main.prism` reports exactly one `E6001`, at `null` in `lib/run.prism`, naming values of unknown type `Widget`, and runs nothing
 
-### Requirement: Function Values Are a Descriptor and an Environment
-A value of a function type, composable or not, MUST be 16 bytes with the alignment of a pointer: the address of its closure's descriptor at offset 0, never null, and at offset 8 its environment word: the address of its environment, null when the closure captures nothing, or the environment itself when it is held inline. It MUST be held, passed and returned in memory like a struct, and a nullable function value MUST be laid out with a tag byte.
-
-#### Scenario: Layout of a struct holding a function value
-- **WHEN** `prism dump-layout main.prism` runs on a file declaring `struct Task { val run: () -> Unit, val id: Int }` and `fun later(f: (() -> Unit)?) {}`
-- **THEN** it shows `Task` with size 24 and alignment 8, `run` at offset 0 and `id` at 16, and `(() -> Unit)?` with size 24, its tag at offset 0 and its payload at 8
-
-#### Scenario: Signature of a function taking a function value
-- **WHEN** `fun call(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
-- **THEN** `call` takes one machine value, the address of `f`, and returns a 32-bit integer
-
-#### Scenario: An escaping parameter is represented alike
-- **WHEN** `fun call(f: escaping () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
-- **THEN** `call` takes one machine value, the address of `f`, and returns a 32-bit integer
-
 ### Requirement: Each Closure Has a Descriptor
-Each compiled closure body MUST have one descriptor, static data of its unit named `<closure symbol>#descriptor`, of four words: the address of the slot of the closure's code; the environment's drop entry, `#drop-environment` or null (null for a borrowing closure); and the equality and duplicate entries of keepable closures, or null. Every value the closure builds MUST point at that descriptor.
+Each compiled closure body MUST have one descriptor, static data of its unit named `<closure symbol>#descriptor`: an object type descriptor (size, alignment, flags with the closure flag, drop, trace, equality, hash and text entries), followed at a fixed offset by the address of the slot of the closure's code, the closure's flags (borrowing or not) and its capture table. Every object the closure builds MUST have that descriptor in its header.
 
 #### Scenario: Building a closure names its descriptor
 - **WHEN** `fun run(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs on a file holding `fun main() { val a = 1; println(run { a + 1 }) }`
-- **THEN** the body of `main` writes the address of the data symbol `main::main#closure0#descriptor` into the closure value it passes to `run`
+- **THEN** the body of `main` writes the address of the data symbol `main::main#closure0#descriptor` into the header of the closure object it passes to `run`
 
 ### Requirement: Closure Code Is a Function With Its Own Slot
 Each closure body outside a generic body MUST be compiled as a function of its file's code unit with its own function-table slot, named `<parent symbol>#closure<i>` after the body it is lowered in and its index there. Its signature MUST be its body's, with the environment's address after the result address and before the parameters.
@@ -526,37 +511,15 @@ Each closure body outside a generic body MUST be compiled as a function of its f
 - **THEN** it prints the functions `main::main#closure0`, `main::main#closure0#closure0` and `main::pick#default(f)#closure0`, and `prism run main.prism` prints `1` and then `4`
 
 ### Requirement: Calls of Function Values Go Through the Descriptor's Slot
-A call of a function value MUST load the slot address from the value's descriptor and the code from that slot, and call it indirectly with the value's environment address, so that a repointed slot is followed by every value built before. No call of a function value MUST be inlined.
+A call of a function value MUST load the descriptor from the object's header, the slot address from the descriptor and the code from that slot, three loads, and call it indirectly with the object's reference as the environment, so that a repointed slot is followed by every value built before. No call of a function value MUST be inlined.
 
 #### Scenario: A call of a function value in the IR dump
 - **WHEN** `fun call(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
-- **THEN** the body of `call` loads the descriptor from `f`, the slot address from the descriptor and the code from the slot, and calls it indirectly passing the environment address loaded from `f`
+- **THEN** the body of `call` loads the descriptor from 8 bytes before `f`, the slot address from the descriptor and the code from the slot, and calls it indirectly passing `f`
 
 #### Scenario: A repointed closure slot is followed
 - **WHEN** a program declares `fun run(f: () -> Int): Int = f()` and `fun main() { println(run { 1 }); println(run { 2 }) }`, and before `main` runs the slot of `main::main#closure0` is pointed at the code of `main::main#closure1`
 - **THEN** the program prints `2` twice
-
-### Requirement: Environments of Borrowing Closures Hold Pointers in the Creating Frame
-The environment of a closure that captures only by borrow MUST hold the address of each captured place, one pointer per capture in capture order, in stack storage of the function that builds the closure. Building or calling such a closure MUST NOT allocate. A closure that owns any capture MUST NOT keep its environment in the creating frame.
-
-#### Scenario: A writing closure allocates nothing
-- **WHEN** `fun repeat(n: Int, f: () -> Unit) { var i = 0; while (i < n) { f(); i += 1 } }` is declared and `prism dump-clif main.prism` runs on a file holding `fun main() { var count = 0; repeat(3) { count += 1 }; println(count) }`
-- **THEN** no function of the file calls the runtime's allocation function, and `prism run main.prism` prints `3`
-
-#### Scenario: A closure built in an earlier iteration still runs
-- **WHEN** `fun main() { val a = 10; var keep: () -> Int = { 0 }; var i = 0; while (i < 3) { val g = { a + 1 }; if (i == 0) keep = g; i += 1 }; println(keep()) }` runs with `--check-allocations`
-- **THEN** it prints `11`, reports no live allocation and exits with status 0: `a` is declared in a block enclosing `keep`'s, so the closure keeps borrowing it
-
-### Requirement: Dropping a Function Value Runs Its Drop Entry
-Dropping a function value, alone or as a part of a struct, enum or nullable, MUST run the drop glue of its function type, `<module>#drop(<function type>)`, which MUST call the descriptor's drop entry with the environment's address when the entry is not null and do nothing otherwise.
-
-#### Scenario: Drop glue of a function type in the IR dump
-- **WHEN** `prism dump-clif main.prism` runs on a file declaring `struct Task { val run: () -> Int, val name: String }` and `fun f(t: Task) {}`
-- **THEN** after the file's functions it prints `function main#drop(() -> Int)` and `function main#drop(main::Task)`, which calls it for `run`
-
-#### Scenario: Dropping a struct holding a function value
-- **WHEN** `struct Task { val run: () -> Int, val name: String }` is declared and `fun main() { val t = Task({ 7 }, "a" + "b"); println(t.run()); println(t.name) }` runs with `--check-allocations`
-- **THEN** it prints `7` and then `ab`, reports no live allocation and exits with status 0
 
 ### Requirement: Closures of Instances Are Compiled in the Instance's Unit
 The closures lowered inside a generic body MUST be compiled as part of each instance of that body, in the instance's code unit, each with its own slot and named `<instance symbol>#closure<i>`.
@@ -564,35 +527,6 @@ The closures lowered inside a generic body MUST be compiled as part of each inst
 #### Scenario: A closure in an instance
 - **WHEN** `fun run(g: () -> Int): Int = g()` and `fun <T : Copy> count(x: T, f: (T) -> Int): Int = run { f(x) + 1 }` are declared and `prism dump-clif --instances main.prism` runs on a file holding `fun main() { println(count(2) { n -> n * 10 }) }`
 - **THEN** it prints the functions `main::count<Int>` and `main::count<Int>#closure0`, and `prism run main.prism` prints `21`
-
-### Requirement: Owned Environments Are One Allocation
-A closure that owns at least one capture, unless its environment is held inline, MUST allocate its environment once where it is built, with exactly the size and alignment of the environment's layout: each owned capture by value and each borrowed capture as a pointer, laid out like a struct's fields. Calling the closure MUST NOT allocate.
-
-#### Scenario: An owning closure allocates once
-- **WHEN** `fun make(s: String, n: Int): () -> Int = { s.length + n }` is declared and `prism dump-clif main.prism` runs on a file holding it and `fun main() { val g = make("abc", 1); println(g() + g()) }`
-- **THEN** the body of `make` calls the runtime's allocation function once and `main::make#closure0` calls none, and `prism run --check-allocations main.prism` prints `8`, reports no live allocation and exits with status 0: a string is one word, so the string and the `Int` take two words, which are not held inline
-
-### Requirement: Owned Environments Are Freed by Their Drop Function
-Each closure with an environment that is allocated, or held inline with a capture needing a drop, MUST have a function `<closure symbol>#drop-environment` in its code unit, named by its descriptor's drop entry, that drops each owned capture needing a drop, in capture order, and then frees the environment when it is allocated. Dropping the function value MUST run it exactly once.
-
-#### Scenario: The environment's drop function in the IR dump
-- **WHEN** `fun make(s: String, n: Int): () -> Int = { s.length + n }` is declared and `prism dump-clif main.prism` runs
-- **THEN** it prints the function `main::make#closure0#drop-environment`, which drops a `String` and calls the runtime's free function, and the data `main::make#closure0#descriptor` names it as its drop entry
-
-### Requirement: Small Owned Environments Are Held in the Function Value
-When an owned environment's layout fits in one pointer-sized word, the function value MUST hold the environment's bytes in its environment word, and building it MUST NOT allocate. Its descriptor's drop entry MUST be null when none of its captures needs a drop, and otherwise its drop function, which drops the word's capture in place (a share, D5 of `shared-references`).
-
-#### Scenario: A handler capturing one handle allocates nothing
-- **WHEN** `struct Handle : Copy { val id: Int }`, `struct Button { val onClick: () -> Int }` and `fun button(h: Handle): Button = Button({ h.id * 2 })` are declared and `prism dump-clif main.prism` runs on a file holding them and `fun main() { val b = button(Handle(21)); println(b.onClick()) }`
-- **THEN** no function of the file calls the runtime's allocation function, and `prism run --check-allocations main.prism` prints `42` and exits with status 0
-
-#### Scenario: A handler copying a field through a borrow allocates nothing
-- **WHEN** `struct Todo { val id: Int, val count: Int }`, `struct Button { val onClick: () -> Int }` and `fun button(t: &Todo): Button = Button({ t.id * 2 })` are declared and `prism dump-clif main.prism` runs on a file holding them and `fun main() { val t = Todo(21, 3); val b = button(t); println(b.onClick()) }`
-- **THEN** no function of the file calls the runtime's allocation function, and `prism run --check-allocations main.prism` prints `42` and exits with status 0
-
-#### Scenario: A handler sharing one value allocates nothing
-- **WHEN** `struct Todo { val n: Int }`, `struct Button { val onClick: () -> Int }` and `fun button(t: &Rc<Todo>): Button = Button({ t.n * 2 })` are declared and `prism dump-clif main.prism` runs on a file holding them and `fun main() { val t = Rc(Todo(21)); val b = button(t); println(b.onClick()) }`
-- **THEN** `main::button` does not call the runtime's allocation function, `main::button#closure0#drop-environment` releases the share by a call of `prism_rt_object_release` or `prism_rt_object_release_at`, calls no glue and frees nothing, and `prism run --check-allocations main.prism` prints `42` and exits with status 0
 
 ### Requirement: Compiled Units Are Relocatable Artifacts
 The backend MUST compile each file's and each instance's code unit into an artifact of machine code, data objects and relocations that name their targets by symbol, and MUST define every unit of a load from its artifact, whether it was just compiled or read from the build cache, so that cached code is linked exactly as fresh code is.
@@ -671,13 +605,6 @@ Each code unit MUST define one type descriptor per type that its composed MIR ke
 - **WHEN** `prism dump-clif` runs on `struct Screen { val c: Composition }` and `fun f(s: Screen) {}`
 - **THEN** the drop glue of `Screen` calls that of `prism/compose/runtime::Composition`, which calls the hook `prism/compose/runtime::Composition.drop` through its slot, and nothing in the unit calls `prism_compose_dispose` directly
 
-### Requirement: Keepable Closures Compare and Duplicate Their Environments
-A closure that captures nothing, or whose captures are pointers, shares, owned `Copy` values and owned strings, MUST have an environment equality entry, comparing two environments' captures in capture order: a pointer by its address, a share by its allocation, and a `Copy` value or a string with `==`. When such a closure's environment is allocated and needs no drop (it owns no share and no string), it MUST also have an environment duplicate entry returning a new allocation holding a copy of the captures. Every other closure MUST have neither.
-
-#### Scenario: Entries of closures
-- **WHEN** `fun keep(f: escaping () -> Unit) {}` and `fun main() { val a = 1L; val b = 2L; keep { println(a + b) }; val s = "x" + "y"; keep { println(s) } }` are declared and `prism dump-clif main.prism` runs
-- **THEN** it prints `main::main#closure0#equals-environment` and `main::main#closure0#duplicate-environment`, and for `main::main#closure1`, which owns a string, `main::main#closure1#equals-environment` and no duplicate entry
-
 ### Requirement: Top-Level Initializers Run as Program Code
 The initializer of a top-level value MUST run between a call that marks program code and a call that ends it, so it may create states even when it first runs during a pass.
 
@@ -753,13 +680,6 @@ A value the composition keeps for a call (a moved temporary, a closure, a share)
 - **WHEN** a Rust test of `prism-compose` keeps two values for one group in a pass, runs the group again keeping an equal first value and another second one, and ends the pass
 - **THEN** the first value keeps its address and the new equal one is dropped at once, and the old second value is dropped at the end of the pass
 
-### Requirement: A Function Reference Is a Pointer to a Function Value
-A value of type `&F` for a function type `F` MUST be the address of a function value, and calling it MUST load the descriptor and environment word from that address and call through the descriptor's slot, with no lookup in any table.
-
-#### Scenario: Calling a callback parameter
-- **WHEN** `compose fun Button(onClick: &() -> Unit) { onClick() }` is declared and `prism dump-clif main.prism` runs
-- **THEN** the call of `onClick` in `main::Button` loads the descriptor from `onClick`'s address and calls through its slot, calling no compose runtime entry point
-
 ### Requirement: Kept Values and References Are Compared by Equality Glue
 Every type with a slot type record MUST have equality glue taking the two values' addresses and returning a `Bool` (scalars included): the type's `==`, except that a reference or a nullable of one compares its address, calling no glue of its referent type. Two function values MUST be equal exactly when they share a descriptor whose environment equality entry finds their environments equal, pointer captures compared by address and shares by allocation.
 
@@ -772,11 +692,11 @@ Every type with a slot type record MUST have equality glue taking the two values
 - **THEN** the unit defines `main#type(&() -> Unit)` with the size 8, a null drop entry and an equality entry comparing the two words, and `main::Plus` calls no environment equality entry
 
 ### Requirement: The Runtime Gives the Equality Glue of Scalars, Callbacks and References
-The equality glue of a type whose values are one scalar (one function per width: `Boolean` and `Byte`, `Short`, `Int`, `Char` and an enum class's entry, `Long`, `Float`, `Double`), of every function type and of a kept reference MUST be the runtime's, which every unit's records and comparisons name: no unit, an instance's included, generates it again. A `Float` or `Double` compares as Kotlin's boxed values (`compose`, "Kept Numbers Compare as Kotlin's Boxed Values").
+The equality glue of a type whose values are one scalar (one function per width: `Boolean` and `Byte`, `Short`, `Int`, `Char` and an enum class's entry, `Long`, `Float`, `Double`), of every function type and of a kept reference MUST be the runtime's, which every unit's records and comparisons name: no unit, an instance's included, generates it again. A `Float` or `Double` compares as Kotlin's boxed values; two function values as `function-values` says.
 
 #### Scenario: Records name the runtime's glue of scalars, callbacks and references
-- **WHEN** a Rust test lowers a file declaring `compose fun Plus(onClick: &() -> Unit) {}` and `compose fun Screen(n: Int) { Button(onClick = { println(n) }) {} }`, and a file whose composable remembers a value and keeps an `Int`
-- **THEN** the equality entry of `main#type(&() -> Unit)` is `prism_rt_equals_64`, that of `main#type(() -> Unit)` is `prism_rt_function_value_equals_at`, that of `main#type(Int)` is `prism_rt_equals_32`, and neither unit has a function named `main#equals(...)` or `main#identity(...)` for them
+- **WHEN** a Rust test lowers a file declaring `compose fun Plus(onClick: () -> Unit) {}` and `compose fun Screen(n: Int) { Button(onClick = { println(n) }) {} }`, and a file whose composable remembers a value and keeps an `Int`
+- **THEN** the equality entry of `main#type(() -> Unit)` is `prism_rt_function_value_equals_at`, that of `main#type(Int)` is `prism_rt_equals_32`, and neither unit has a function named `main#equals(...)` or `main#identity(...)` for them
 
 ### Requirement: Caller-Tracking Functions Take Their Call's Location
 A call of a function annotated `@TrackCaller`, or of a member that tracks its caller (standard-library, "Library Annotations"), MUST pass the location of the call as a hidden last argument, and inside such a function every located run-time error (an external's error, a field access conflict) and every call of another function or member that tracks its caller MUST use that location instead of its own. A call through a class or an interface table MUST pass it as the last argument of the indirect call, a register argument where the platform's convention gives one: no store to memory, and nothing more for a call of a member that does not track its caller.
@@ -1651,3 +1571,43 @@ In a run with cycle reporting enabled, each compiled class, struct and closure d
 #### Scenario: Code cache entries separate units with and without property metadata
 - **WHEN** a program runs with the cache without cycle reporting and then with `--check-allocations`
 - **THEN** the two runs do not share a unit code entry and each produces the descriptor form its switch requires
+
+### Requirement: A Function Value Is a Reference to a Closure Object
+A value of a function type, composable or not, MUST be one pointer-sized word: a reference to a closure object, which has the 16-byte header of every object (count word, descriptor) followed by its captures at the offsets the closure's code reads them. It MUST be held, passed and returned as a scalar, and a nullable function value MUST be the same word, 0 for `null`.
+
+#### Scenario: Layout of a struct holding a function value
+- **WHEN** `prism dump-layout main.prism` runs on a file declaring `struct Task { val run: () -> Unit, val id: Int }` and `fun later(f: (() -> Unit)?) {}`
+- **THEN** it shows `Task` with size 16 and alignment 8, `run` at offset 0 and `id` at 8, and `(() -> Unit)?` with size 8 as a nullable pointer
+
+#### Scenario: Signature of a function taking a function value
+- **WHEN** `fun call(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs
+- **THEN** `call` takes one machine value, the reference `f`, and returns a 32-bit integer
+
+### Requirement: Closure Objects Are Static, in a Frame or on the Heap
+A lambda that captures nothing, and a named function used as a value, MUST be a static object of its unit. A lambda with captures MUST be built in the frame of the function that evaluates it, with a count word flagged as in a frame, allocating nothing and running nothing at the end of its scope. One layout MUST serve the three places, so one body of code reads the captures of each.
+
+#### Scenario: A lambda without captures is static data
+- **WHEN** `fun run(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs on a file holding `fun main() { println(run { 2 }) }`
+- **THEN** `main` passes the address of the data symbol `main::main#closure0#object`, and writes nothing to its frame for the lambda
+
+#### Scenario: A capturing lambda is built in the frame
+- **WHEN** `fun run(f: () -> Int): Int = f()` is declared and `prism dump-clif main.prism` runs on a file holding `fun main() { val a = 1; println(run { a + 1 }) }`
+- **THEN** `main` writes the frame count word, the address of `main::main#closure0#descriptor` and the capture into a stack slot, calls no allocation function, and `prism run --check-allocations main.prism` prints `2` with status 0
+
+### Requirement: Sharing a Function Value Promotes a Frame Object
+The share of a value whose static type is a function type MUST read the object's count word: a heap object is counted, a static one left as it is, and one in a frame is promoted by the runtime, which allocates an object of the descriptor's size, copies the captures, takes a share of each captured object, and gives the new reference, the one stored. The frame object MUST stay valid for its frame. A borrowing closure MUST never be promoted.
+
+#### Scenario: A lambda kept by a callee allocates once
+- **WHEN** `class Holder(val f: () -> Int)` and `fun main() { val a = 1; val h = Holder({ a + 1 }); println(h.f()) }` run with `--check-allocations`
+- **THEN** it prints `2`, the lambda's object is allocated once, by its promotion, nothing is live at exit and the status is 0
+
+#### Scenario: A frame object reaching the generic retain fails a checked run
+- **WHEN** a Rust test gives the runtime's retain entry a closure object whose count word has the frame flag, under the allocation check
+- **THEN** the runtime stops with a message naming a frame closure retained without promotion
+
+### Requirement: A Closure's Captures Are Described by a Table
+The descriptor of a closure whose captures are each one word, or bits compared as they are, MUST point at a static table with one kind per capture (bits of a width, a `Float`, a `Double`, a string, an object, a word, an address, a cell), from which the runtime releases, traces, compares, hashes and promotes its objects: such a closure MUST have no generated glue. A closure holding a single-owner value MUST keep generated drop and equality entries and MUST be allocated where it is built.
+
+#### Scenario: A closure sharing an object has no glue of its own
+- **WHEN** `class Model(var n: Int)`, `class Holder(val f: () -> Int)` and `fun make(m: Model, k: Long): Holder = Holder({ m.n + k.toInt() })` are declared and `prism dump-clif main.prism` runs
+- **THEN** the dump holds no function named `main::make#closure0#drop-environment`, `#equals-environment` or `#duplicate-environment`, and `main::make#closure0#descriptor` names the runtime's closure entries and a table of an object and 8 bytes of bits

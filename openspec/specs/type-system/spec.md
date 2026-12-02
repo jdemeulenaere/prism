@@ -776,7 +776,7 @@ A part of any other non-nullable type MUST be inserted as the result of `toStrin
 - **THEN** the importing file typechecks successfully, calling the imported extension
 
 ### Requirement: Function Values Convert Only Without Changing Representation
-A function value MUST convert to another function type only when parameters and result are equal or convert by `&mut T` to `&T` (also inside a nullable or function type), compose flags are equal, and each parameter's `escaping` flag is equal or set only in the target; otherwise its site's mismatch code (`E4002`, `E4004`, `E4005`) MUST be reported, with help suggesting a calling closure. A named function or variant constructor MAY convert its non-function parameters and result through any step.
+A function value MUST convert to another function type only when parameters and result are equal or convert by `&mut T` to `&T` (also inside a nullable or function type), or when crossing a generic class/interface word-form boundary (adapted per D13), and compose flags are equal; otherwise its site's mismatch code (`E4002`, `E4004`, `E4005`) MUST be reported, with help suggesting a calling closure. A named function or variant constructor MAY convert its non-function parameters and result through any step.
 
 #### Scenario: Converting a function value through a nullable parameter
 - **WHEN** `fun show(n: Int?) {}` and `fun each(f: (Int) -> Unit) { f(1) }` are declared, and a body runs `val g: (Int?) -> Unit = show; each(g)`
@@ -803,23 +803,8 @@ A function value MUST convert to another function type only when parameters and 
 - **THEN** the file passes `prism check`
 
 #### Scenario: A function value lent to a reference parameter
-- **WHEN** `fun call(f: &(() -> Int)): Int = f()` is declared, and a body runs `val g: () -> Int = { 4 }; call(g); call(&g); call { 5 }`
-- **THEN** the file passes `prism check`: lending a function value converts nothing
-
-### Requirement: Escaping Parameters Are Part of Function Types
-Whether each parameter of a function or function type is `escaping` MUST be part of its type, rendered `(escaping () -> Unit) -> Unit`. A function type whose parameter is unmarked MUST be assignable to one that is equal except that the parameter is `escaping`, in parameter position contravariantly as usual, and that step MUST keep the value's representation. The reverse MUST be a type mismatch.
-
-#### Scenario: Unmarked parameters convert to escaping ones
-- **WHEN** `fun runNow(f: () -> Unit) { f() }`, `fun keepIt(f: escaping () -> Unit) {}`, `fun register(r: (escaping () -> Unit) -> Unit) {}` and `fun now(r: (() -> Unit) -> Unit) {}` are declared, and `fun f() { register(runNow); register(keepIt); now(runNow); val g: (() -> Unit) -> Unit = runNow; register(g) }` and `fun h() { now(keepIt) }` are checked
-- **THEN** the type checker accepts `f`, and emits `E4004` for `h`, saying that `(escaping () -> Unit) -> Unit` is not assignable to `(() -> Unit) -> Unit`
-
-#### Scenario: A closure's parameters take the expected flags
-- **WHEN** `fun keepIt(f: escaping () -> Unit) {}`, `fun register(r: (escaping () -> Unit) -> Unit) {}` and `fun now(r: (() -> Unit) -> Unit) {}` are declared, and `fun f() { register { g -> keepIt(g) } }` and `fun h() { now { g -> keepIt(g) } }` are checked
-- **THEN** `f` passes `prism check`, because the closure's parameter `g` is `escaping`, and the borrow checker emits `E5007` for `h`, saying that the parameter `g` cannot escape
-
-#### Scenario: Escaping types in diagnostics and dumps
-- **WHEN** `fun keepIt(f: escaping () -> Unit): Int = 1` is declared and `fun h(): String = keepIt` is checked
-- **THEN** the type checker emits `E4005`, naming the type `(escaping () -> Unit) -> Int`, and `prism dump-typed-tree` on a file declaring only `keepIt` shows its parameter `f` as escaping
+- **WHEN** `fun call(f: &(() -> Int)): Int = f()` is parsed
+- **THEN** the parser emits `E2001`, because function values are shared and written without `&`
 
 ### Requirement: Implicit Closure Parameter
 A closure without a parameter header, checked against a function type with exactly one parameter, MUST have one parameter named `it`, bound as a `val` in the closure's scope with that parameter's type and `escaping` flag, as if written `{ it -> ... }`. Whether a closure has `it` MUST depend only on its header and its expected type, never on its body.
@@ -1050,17 +1035,6 @@ A call `Rc(value)` MUST construct an `Rc<T>` holding `value`, where `T` is the c
 - **WHEN** `fun f(r: Rc<Int>): Rc<Int?> = r` is checked
 - **THEN** the type checker emits `E4005`, with help suggesting that the share be built as an `Rc<Int?>`
 
-### Requirement: Composable Callbacks Are Function References
-A callback parameter of a composable MUST be a shared reference to a function type (`onClick: &() -> Unit`), nullable or not: a `Copy` value called, copied, forwarded and captured like any reference. A closure, function name, variant constructor or owned function value given to one MUST be checked against the referent's function type and kept by the composition. A by-value function parameter MUST be an owned value used during the call.
-
-#### Scenario: A callback forwarded and shared
-- **WHEN** `compose fun Button(onClick: &() -> Unit) { }` and `compose fun Row(onRemove: &() -> Unit, content: compose () -> Unit) { content(); Button(onClick = onRemove) }` are declared and `compose fun Item(onRemove: &() -> Unit) { Row(onRemove) { Button(onClick = onRemove); Button(onClick = { onRemove(); onRemove() }) } }` is checked
-- **THEN** the file typechecks: `onRemove` is copied into each argument and each capture
-
-#### Scenario: A function name given as a callback
-- **WHEN** `fun hello() { println("hello") }` and `compose fun Button(onClick: &() -> Unit) { onClick() }` are declared and `fun main() { val c = composition { Button(onClick = hello) } }` runs with `--check-allocations`
-- **THEN** stdout is `hello`, and the exit status is 0
-
 ### Requirement: Boolean Names the Boolean Type
 The boolean type MUST be named `Boolean`, as in Kotlin, and `Bool` MUST name the same type. Every diagnostic, dump and ABI text MUST print it `Boolean`, whichever name the source wrote. `Boolean` MUST be reserved as the other built-in type names are: a type parameter named `Boolean` is `E4010`.
 
@@ -1152,7 +1126,7 @@ When the value of an increment is used, its target MUST be a variable, a field p
 - **THEN** it prints `121212` and `false`, and the exit status is 0: `s` is shared into each word and stays usable
 
 ### Requirement: Types Without a Word Form Do Not Convert to Any
-A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a reference or a type parameter that is not a word MUST NOT be assignable to `Any` or `Any?`: the mismatch code of its site (`E4002`, `E4004`, `E4005`) MUST be reported, with help saying that a value of the type is not an object yet and can be shared with `Rc(...)`, or, for a reference or a type parameter, that it has no such form.
+A struct, an enum, a `List<T>`, a `Heap<T>`, `Unit`, a reference or a type parameter that is not a word MUST NOT be assignable to `Any` or `Any?`: the mismatch code of its site (`E4002`, `E4004`, `E4005`) MUST be reported, with help saying that a value of the type is not an object yet and can be shared with `Rc(...)`, or, for a reference or a type parameter, that it has no such form. A function type has a word form.
 
 #### Scenario: A string given for Any rejected
 - **WHEN** `struct P { val x: Int }` and `fun show(x: Any) {}` are declared and `fun f(s: String, p: P) { val a: Any = s; show(p) }` is checked
@@ -1165,6 +1139,10 @@ A struct, an enum, a `List<T>`, a `Heap<T>`, a function type, `Unit`, a referenc
 #### Scenario: A class's type parameter given for Any
 - **WHEN** `class Box<T>(val value: T) { fun word(): Any? = value }` and `fun <T : Any?> g(x: T): Any? = x` are checked
 - **THEN** the file typechecks: both type parameters are words
+
+#### Scenario: A function given for Any
+- **WHEN** `fun f(g: () -> Unit): Any = g` is checked
+- **THEN** the file typechecks: the conversion takes a share of `g`
 
 ### Requirement: A Share That May Hold Borrows Has No Word Form
 An `Rc<T>` whose contents may carry loans (a function value, a keeper, or a nullable, a `Heap<T>` or a share of one) MUST NOT convert to `Any` or `Any?`, nor be the type of a test or cast: an `Any` holds no borrow, and its type would hide the loans from the borrow checker. The conversion MUST be rejected with the mismatch code of its site, with help saying that the share may hold borrows.
@@ -2102,3 +2080,28 @@ A lambda reading or writing a delegated local MUST capture the hidden delegate b
 #### Scenario: Two lambdas and an escaping lambda share a delegated local
 - **WHEN** `fun make(): Pair<() -> Unit, () -> Int> { var n by mutableStateOf(0); val inc = { n += 1 }; val read = { n }; inc(); return inc to read }` runs under `--check-allocations`
 - **THEN** calling the returned `inc` then `read` prints `2`, with zero leaks
+
+### Requirement: Function Types Have a Word Form
+A function type MUST have a word form: it MUST be assignable to `Any` and `Any?` by a share, and be a type argument of a class, an interface, a collection and a state (`List<() -> Unit>`, `MutableState<(() -> Unit)?>`). `E4048` and the `Any` mismatch codes MUST NOT name a function type.
+
+#### Scenario: A list of functions
+- **WHEN** `fun main() { val actions = listOf({ 1 }, { 2 }); println(actions[1]()) }` runs with `--check-allocations`
+- **THEN** it prints `2`, reports no live allocation and exits with status 0
+
+#### Scenario: A function as a state's value
+- **WHEN** `fun main() { val s = mutableStateOf<(() -> Int)?>(null); s.value = { 3 }; println(s.value?.invoke()) }` is checked
+- **THEN** the file typechecks
+
+### Requirement: Identity of Function Values Is Rejected
+`===` and `!==` with an operand whose static type is a function type MUST be rejected with `E4002` (`IdentityOfValue`), with help naming `==`, as for a `String`: whether two evaluations of one lambda are one object is not specified. Through `Any` the operators MUST compare words.
+
+#### Scenario: Identity on two lambdas rejected
+- **WHEN** `fun f(a: () -> Unit, b: () -> Unit): Boolean = a === b` is checked
+- **THEN** the type checker emits `E4002` at `===`, with help writing `a == b`
+
+### Requirement: A Function Type Over a Class's Type Parameter Is Called in Its Word Form
+A member of a generic class or interface MAY have a function type over its type parameter (`class Button<T>(val onClick: (T) -> Unit)`). A lambda written where such a type is expected MUST compile directly in that word form, direct calls MUST invoke it in place without an adapter, and a function value crossing between differing calling forms MUST be wrapped in a shared adapter closure (one body per calling-form pair, preserving `null` and checking unboxes).
+
+#### Scenario: A generic class holding a callback
+- **WHEN** `class Button<T>(val item: T, val onClick: (T) -> Unit) { fun click() { onClick(item) } }` is declared and `fun main() { Button(41) { n -> println(n + 1) }.click() }` runs
+- **THEN** it prints `42`

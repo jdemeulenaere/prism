@@ -324,7 +324,7 @@ Two visibility modifiers on one field, a modifier written twice, a modifier not 
 - **THEN** the parser reports `E2001` for each, saying that a field takes one visibility modifier, followed by `val` or `var`, and that enum payloads take none
 
 ### Requirement: Contextual Keyword Identifier Permissibility
-`compose`, `consuming`, `context`, `escaping`, `external`, `intrinsic` and `vararg` MUST be contextual modifiers. `consuming` is one only directly before `fun`; `context`, `external` and `intrinsic` only at a top-level declaration's start, `context` directly before `(`; `escaping` only at a parameter type's start; `vararg` only before a parameter's name. Elsewhere each is a name, `escaping` and `vararg` also type names. `attached` and `capture` MUST be plain names everywhere.
+`compose`, `consuming`, `context`, `external`, `inline`, `intrinsic`, `noinline`, `crossinline` and `vararg` MUST be contextual modifiers: `consuming` and `inline` only directly before `fun`; `context`, `external` and `intrinsic` only at a top-level declaration's start; `noinline`, `crossinline` and `vararg` only before a parameter's name. Elsewhere each is a plain name. `attached`, `capture` and `escaping` MUST be plain names everywhere.
 
 #### Scenario: Member access on compose identifier
 - **WHEN** code accesses a property or method named compose (`pipeline.compose(step)`)
@@ -340,7 +340,7 @@ Two visibility modifiers on one field, a modifier written twice, a modifier not 
 
 #### Scenario: escaping as an identifier
 - **WHEN** parsing `fun escaping(escaping: Int): Int = escaping`, `fun f(x: escaping, y: escaping?) {}`, `fun g() { val escaping = 1; h(escaping = escaping) }` and `x.escaping()`
-- **THEN** each `escaping` parses as a function, parameter, variable, argument, member or type name, not as a modifier
+- **THEN** each `escaping` parses as a function, parameter, variable, argument, member or type name, and `fun f(g: escaping () -> Unit)` is `E2001`, since `escaping` is no longer a modifier
 
 #### Scenario: external and intrinsic as identifiers
 - **WHEN** parsing `fun external(intrinsic: Int): Int = intrinsic`, `fun f() { val external = 1; g(intrinsic = external) }` and `x.intrinsic()`
@@ -765,17 +765,6 @@ The parser MUST turn a template into a template expression holding its text runs
 - **WHEN** a file contains `val s = "${}"` or `val t = "${val x = 1}"`
 - **THEN** `prism check` reports `E2001`
 
-### Requirement: Escaping Parameter Modifier
-A parameter of a function declaration, or a parameter in a function type's parameter list, MAY be written with `escaping` before its type when that type is a function type, composable or not, or a parenthesized nullable function type. `escaping` before any other type, or in any other type position, MUST be rejected with `E2001`, saying that `escaping` marks function-typed parameters.
-
-#### Scenario: Escaping parameters
-- **WHEN** parsing `fun button(onClick: escaping () -> Unit, content: escaping compose () -> Unit) {}`, `fun later(f: escaping (() -> Unit)? = null) {}` and `struct Bus { val register: (escaping () -> Unit, Int) -> Unit }`
-- **THEN** `onClick`, `content` and `f` are escaping parameters of types `() -> Unit`, `compose () -> Unit` and `(() -> Unit)?`, and the first parameter of the type of `register` is escaping while the second is not
-
-#### Scenario: Escaping on another type rejected
-- **WHEN** parsing `fun f(n: escaping Int) {}`, `fun g(x: escaping (Int)) {}`, `fun h() { val k: escaping () -> Unit = {} }` or `fun m(): escaping () -> Unit = {}`
-- **THEN** the parser reports `E2001` at `escaping` for each, saying that `escaping` marks parameters of function type
-
 ### Requirement: The Name it Is an Identifier
 `it` MUST be an ordinary identifier, never a keyword: it MAY name a variable, parameter, closure parameter, function, field or argument, and a closure MAY declare a parameter named `it` in its header. The syntax tree MUST NOT add an implicit parameter to a closure; whether a closure has one is decided by the type checker.
 
@@ -938,14 +927,14 @@ An index expression MUST hold one or more comma-separated index expressions, `a[
 - **THEN** the parser reports `E2001` at `]`
 
 ### Requirement: Vararg Parameter Modifier
-A parameter of a `fun` declaration MAY be written with `vararg` before its name (`vararg elements: T`), the written type being the element type. A second `vararg` parameter in one declaration, a default value on one, `escaping` in its type, and `vararg` on a struct's constructor field, a closure parameter, a context parameter or a parameter in a function type MUST each be rejected with `E2001`.
+A parameter of a `fun` declaration MAY be written with `vararg` before its name (`vararg elements: T`), the written type being the element type. A second `vararg` parameter in one declaration, a default value on one, and `vararg` on a struct's constructor field, a closure parameter, a context parameter or a parameter in a function type MUST each be rejected with `E2001`.
 
 #### Scenario: Vararg parameters
 - **WHEN** parsing `fun sum(vararg xs: Int): Int = 0`, `public fun <T> listOf(vararg elements: T): List<T> = elements`, `fun Builder.items(vararg names: String, separator: String = ", ") {}` and `compose fun Row(vararg labels: String) {}`
 - **THEN** `xs`, `elements`, `names` and `labels` are vararg parameters with the element types `Int`, `T`, `String` and `String`, and `separator` is an ordinary parameter after the vararg
 
 #### Scenario: Misplaced vararg rejected
-- **WHEN** parsing `fun a(vararg x: Int, vararg y: Int) {}`, `fun b(vararg x: Int = 1) {}`, `fun c(vararg f: escaping () -> Unit) {}`, `struct S(vararg xs: Int)`, `fun d(f: (vararg Int) -> Unit) {}` or `fun e() { val g = { vararg x -> x } }`
+- **WHEN** parsing `fun a(vararg x: Int, vararg y: Int) {}`, `fun b(vararg x: Int = 1) {}`, `struct S(vararg xs: Int)`, `fun d(f: (vararg Int) -> Unit) {}` or `fun e() { val g = { vararg x -> x } }`
 - **THEN** the parser reports `E2001` for each, the first saying that a function has at most one vararg parameter and the second that a vararg's default is the empty list
 
 ### Requirement: Spread Arguments
@@ -1238,7 +1227,7 @@ The parser MUST reject with `E2001`, naming the form as not supported yet: type 
 - **THEN** the parser reports `E2001` for each, naming the form and saying what to write instead: one member with a `when (this)` over the entries, the members without the interface, the enum class at the top level, the property's type, and a final member
 
 #### Scenario: Forms that are supported now
-- **WHEN** parsing `class Vm : ViewModel()`, `open class A`, `class B : A() { override fun toString(): String = "b" }`, `abstract class S { protected abstract fun f(): Int }`, `class Box<T>(val value: T)`, `interface Source<out T> { fun next(): T }`, `data class P(val x: Int)`, `sealed interface Expr`, `class C { companion object { } }`, `object Registry` and `class D { val x by lazy { 1 } }`
+- **WHEN** parsing `class Vm : ViewModel()`, `open class A`, `class B : A() { override fun toString(): String = "b" }`, `abstract class S { protected abstract fun f(): Int }`, `class Box<T>(val value: T)`, `interface Source<out T> { fun next(): T }`, `data class P(val x: Int)`, `sealed interface Expr`, `class C { companion object { } }`, `object Registry`, `class D { val x by lazy { 1 } }` and `class L { inline fun each(f: (Int) -> Unit) {} }`
 - **THEN** each parses
 
 ### Requirement: Literal Suffixes
@@ -1461,3 +1450,21 @@ After an operand, the identifier `to` on the operand's line MUST be parsed as an
 #### Scenario: Unsupported delegation forms rejected
 - **WHEN** parsing `val x by e` at top level, `val Int.x by e`, `class A(val x by e)`, `interface I { val x by e }`, `class B { val x = 1 by e }`, `class C { val x by e\n get() = 1 }` or `class D : I by d`
 - **THEN** the parser reports `E2001` for each, naming the unsupported form
+
+### Requirement: Inline Modifiers
+`inline` MUST be accepted before `fun` on a top-level function, an extension and a member, and `noinline` and `crossinline` before a parameter of function type of an `inline fun`, as in Kotlin. `noinline` or `crossinline` anywhere else, and `reified`, MUST be `E2001`. `prism fmt` MUST print them in Kotlin's order.
+
+#### Scenario: Inline functions and their parameter modifiers
+- **WHEN** parsing `inline fun <T> T.also(block: (T) -> Unit): T { block(this); return this }` and `inline fun each(noinline log: () -> Unit, crossinline body: () -> Unit) {}`
+- **THEN** both parse, `also` and `each` are inline functions, `log` is `noinline` and `body` is `crossinline`
+
+#### Scenario: Parameter modifiers outside an inline function rejected
+- **WHEN** parsing `fun f(noinline g: () -> Unit) {}`, `inline fun h(crossinline n: Int) {}` or `inline fun <reified T> k() {}`
+- **THEN** the parser reports `E2001` for each, naming the modifier and, for `reified`, saying it is not supported yet
+
+### Requirement: A Reference to a Function Type Is Rejected
+`&` before a function type, with or without a receiver, parenthesized or not, MUST be rejected with `E2001`, with a message saying that a function value is shared and is written without `&`.
+
+#### Scenario: A function reference type rejected
+- **WHEN** parsing `fun f(onClick: &() -> Unit) {}` or `fun g(p: &(Scope.(Int) -> Int)) {}`
+- **THEN** the parser reports `E2001` at `&` for each, saying to write the function type alone

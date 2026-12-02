@@ -29,7 +29,7 @@ A struct or enum MUST be `Copy` only when it declares `: Copy`, and `Clone` only
 - **THEN** the file typechecks successfully
 
 ### Requirement: Built-In Copy Types
-`Int`, `Double`, `Bool`, `Char`, `Unit`, `Nothing`, the built-in `Range` and shared borrows `&T`, function references `&F` included, MUST be `Copy`, and `T?` MUST be `Copy` exactly when `T` is. A type parameter MUST be `Copy` exactly when it is bounded by `Copy`. `&mut T`, `String`, `Heap<T>`, `Rc<T>`, function types (composable or not), unbounded or `Clone`-bounded type parameters and type names with no declaration in scope MUST NOT be `Copy`.
+`Int`, `Double`, `Bool`, `Char`, `Unit`, `Nothing`, the built-in `Range` and shared borrows `&T` MUST be `Copy`, and `T?` MUST be `Copy` exactly when `T` is. A type parameter MUST be `Copy` exactly when it is bounded by `Copy`. `&mut T`, `String`, `Heap<T>`, `Rc<T>`, function types (composable or not), unbounded or `Clone`-bounded type parameters and type names with no declaration in scope MUST NOT be `Copy`.
 
 #### Scenario: Copy built-ins as fields of a Copy struct
 - **WHEN** `struct S : Copy { val a: Int, val b: Double, val c: Bool, val d: Char, val e: Unit, val r: Range, val n: Int? }` is declared
@@ -56,8 +56,8 @@ A struct or enum MUST be `Copy` only when it declares `: Copy`, and `Clone` only
 - **THEN** `get` typechecks successfully, copying `x` out of the borrow, and the type checker emits `E4017` for `take`
 
 #### Scenario: Attached function values are copied, plain ones moved
-- **WHEN** `fun keep(f: &() -> Unit) {}` and `fun hold(f: escaping () -> Unit) {}` are declared and `fun a(onClick: &() -> Unit) { keep(onClick); keep(onClick) }` and `fun b(h: escaping () -> Unit) { hold(h); hold(h) }` are checked
-- **THEN** the borrow checker accepts `a`, which copies the function reference that replaced the attached value (`composable-arguments-outlive`), and emits `E5001` for the second use of `h` in `b`
+- **WHEN** `fun keep(f: () -> Unit) {}` and `fun hold(f: () -> Unit) {}` are declared and `fun a(onClick: () -> Unit) { keep(onClick); keep(onClick) }` and `fun b(h: () -> Unit) { hold(h); hold(h) }` are checked
+- **THEN** the borrow checker accepts `a` and `b`: a function value is not `Copy`, and giving it takes a share, so neither second use is `E5001`
 
 ### Requirement: Built-In Clone Types
 Every `Copy` type and `String` MUST be `Clone`, `T?` and `Heap<T>` MUST be `Clone` exactly when `T` is, and `Rc<T>` MUST be `Clone` whatever `T` is, cloning a share rather than its contents. A type parameter MUST be `Clone` exactly when it is bounded by `Copy` or `Clone`. `&mut T`, function types, unbounded type parameters and type names with no declaration in scope MUST NOT be `Clone`.
@@ -577,46 +577,19 @@ Where a value of type `T` is expected and an expression of type `Heap<T>`, behin
 - **THEN** the type checker emits `E4017` at each, naming the contents of `Heap` `h`, with help suggesting `h.unbox()`
 
 ### Requirement: Capturing by Value Moves the Binding
-A closure that owns a capture (see `references`) MUST copy a `Copy` binding and move any other binding into itself where the closure is built. A later use of a moved binding MUST be rejected with `UseAfterMove` (`E5001`), labelling the closure as where the value moved and the reason the closure owns it. A copied binding MUST stay usable.
+A closure that owns a capture (see `references`) MUST copy a `Copy` binding, take a share of an object (a class value, a string, a collection, a function value), and move any other binding into itself where the closure is built. A later use of a moved binding MUST be rejected with `UseAfterMove` (`E5001`), labelling the closure as where the value moved. A copied or shared binding MUST stay usable.
 
 #### Scenario: Using a binding a closure took
-- **WHEN** `struct Button { val onClick: () -> Int }`, `fun take(s: String) {}` and `fun greet(s: &String): Int = 1` are declared and `fun f(s: String): Button { val b = Button({ greet(s) }); take(s); return b }` is checked
-- **THEN** the borrow checker emits `E5001` at `s` in `take(s)`, with a related location at the closure labelled "value moved into closure here" and one at the closure's use as a field labelled "the closure owns its captures because it is stored in a field here", and help suggesting `val m = s.clone()` before the closure, capturing `m` instead
+- **WHEN** `struct Label { val text: String }`, `class Button(val onClick: () -> Int)` and `fun take(l: Label) {}` are declared and `fun f(l: Label): Button { val b = Button({ l.text.length }); take(l); return b }` is checked
+- **THEN** the borrow checker emits `E5001` at `l` in `take(l)`, with a related location at the closure labelled "value moved into closure here"
 
 #### Scenario: A copied capture stays usable
-- **WHEN** `struct Button { val onClick: () -> Int }` is declared and `fun f(n: Int): Button { val b = Button({ n + 1 }); val m = n * 2; return b }` is checked
+- **WHEN** `class Button(val onClick: () -> Int)` is declared and `fun f(n: Int): Button { val b = Button({ n + 1 }); val m = n * 2; return b }` is checked
 - **THEN** the file passes `prism check`
 
 #### Scenario: Passing an owned function value moves it
-- **WHEN** `fun store(f: escaping () -> Int): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared, and `fun f(h: escaping () -> Int): Int { store(h); return h() }`, `fun g(h: escaping () -> Int): Int { run(h); return run(h) }` and `fun k(h: escaping () -> Int): Int { val a = run { h() }; return a + run { h() } }` are checked
-- **THEN** the borrow checker emits `E5001` at `h` in `h()` of `f` and at the second `h` of `g`, and accepts `k`, whose closures borrow `h`
-
-### Requirement: Captures by Value Are Values the Closure Can Take
-A closure that owns a capture MUST capture only a `val`, and, for a non-`Copy` binding, only one its builder owns. Capturing by value a `var`, or a non-`Copy` capture of an enclosing closure or earlier parameter read in a default value, MUST be rejected by the type checker with `CannotCaptureByValue` (`E4028`), labelling the capture and why the closure owns it, with help suggesting a fix that applies (a `val` copy or clone of the path the closure reads, or, for a written `var`, not escaping).
-
-#### Scenario: Capturing a var by value
-- **WHEN** `struct Button { val onClick: () -> Int }` is declared and `fun f(): Button { var n = 1; val b = Button({ n }); n = 2; return b }` is checked
-- **THEN** the type checker emits `E4028` at `n` in the closure, saying that the variable `n` cannot be captured by value, with a related location at the closure's use as a field and help suggesting `val m = n` before the closure
-
-#### Scenario: Capturing what the closure cannot take
-- **WHEN** `fun store(f: escaping () -> Int): Int = 1`, `fun run(f: () -> Int): Int = f()` and `fun greet(s: &String): Int = 1` are declared, and `fun f(s: String): Int = run { store { greet(s) } }`, `fun g(a: String, p: () -> Int = { greet(a) }): Int = p()` and `fun h(n: Int): Int = run { store { n } }` are checked
-- **THEN** the type checker emits `E4028` at `s` in `f`, noting that `s` is captured by the enclosing closure, and at `a` in `g`, noting that a default value only borrows earlier parameters, each with help suggesting to clone it into a `val` first, and accepts `h`, whose `n` is copied
-
-#### Scenario: Capturing a written var by value
-- **WHEN** `struct Button { val onClick: () -> Int }` and `fun run(f: () -> Int): Int = f()` are declared and `fun f(): Button { var n = 0; return Button({ n += 1; n }) }` and `fun h(): Button { var n = 0; return Button({ run { n += 1; n } }) }` are checked
-- **THEN** the type checker emits `E4028` at `n` in each, with help saying that the closure writes `n` and a closure cannot write what it owns, and suggesting to keep it from escaping, rather than a `val` copy it could not write
-
-#### Scenario: A borrowed var capture is unaffected
-- **WHEN** `fun run(f: () -> Int): Int = f()` is declared and `fun f(): Int { var n = 1; run { n += 1; n }; return n }` is checked
-- **THEN** the file passes `prism check`, because the closure borrows `n`
-
-#### Scenario: Capturing a field of a var by value
-- **WHEN** `struct P { val x: Int }` and `struct Button { val onClick: () -> Int }` are declared and `fun f(): Button { var p = P(1); val b = Button({ p.x }); p = P(2); return b }` is checked
-- **THEN** the type checker emits `E4028` at `p.x` in the closure, saying that the variable `p` cannot be captured by value, with help suggesting `val x = p.x` before the closure
-
-#### Scenario: A field of an enclosing closure's capture is copied
-- **WHEN** `struct User { val id: Int, val name: String }`, `fun store(f: escaping () -> Int): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared and `fun f(u: User): Int = run { store { u.id } }` is checked
-- **THEN** the file passes `prism check`: the inner closure copies `u.id` from the outer closure's borrow of it, and gives nothing of `u` away
+- **WHEN** `fun store(f: () -> Int): Int = 1` and `fun run(f: () -> Int): Int = f()` are declared, and `fun f(h: () -> Int): Int { store(h); return h() }`, `fun g(h: () -> Int): Int { run(h); return run(h) }` and `fun k(h: () -> Int): Int { val a = run { h() }; return a + run { h() } }` are checked
+- **THEN** the borrow checker accepts the three: passing a function value shares it, and `k`'s closures share `h`
 
 ### Requirement: Owning Closures Copy the Val Paths They Can
 A closure that owns its captures MUST copy each captured path that has projections, where the closure is built, when its type is `Copy`, its binding is a `val`, it dereferences no `&mut` reference, and it reads only `val` fields, since any path may write a `var` field. Under the same conditions a string path MUST be shared there; a path read through an `Rc` before any `var` field MUST be shared instead. Otherwise the closure MUST own the path's whole binding, merged with its other paths.
@@ -785,7 +758,7 @@ A consuming position ("Consuming Positions") whose value is a place of type `Str
 - **THEN** the type checker emits `E4016` for `Pair`, accepts `a`, and rejects `b`, saying that `String` is not `Copy`
 
 ### Requirement: Closures That Own Their Captures Share Strings
-A closure that owns its captures (`references`) MUST take a captured string as it copies a `Copy` value: a string reached from a `val` binding through `val` fields, or read through a shared reference, MUST be shared where the closure is built, and the binding MUST stay usable. `E4028` and `E5007` MUST NOT be reported for a capture because it is a string the builder does not own or reads through a reference. A captured `var` local MUST still be `E4028`.
+A closure that owns its captures (`references`) MUST take a captured string as it copies a `Copy` value: a string reached from a `val` binding through `val` fields, or read through a shared reference, MUST be shared where the closure is built, and the binding MUST stay usable. `E4028` and `E5007` MUST NOT be reported for a capture because it is a string the builder does not own or reads through a reference. A reassigned `var` of type `String` lives in a shared cell.
 
 #### Scenario: A stored closure keeps its string
 - **WHEN** `struct Button { val onClick: () -> Int }`, `struct User { val name: String }` and `fun make(u: &User, r: &String, s: String): Button { val b = Button({ u.name.length + r.length + s.length }); println(s); return b }` are declared and `fun main() { val u = User(10.toString()); val b = make(u, 200.toString(), 3000.toString()); println(b.onClick()) }` runs with `--check-allocations`
@@ -796,15 +769,15 @@ A closure that owns its captures (`references`) MUST take a captured string as i
 - **THEN** stdout is `7`, `hi 7` and `7`, one per line, and the exit status is 0: the object holds a share of `name`, which stays usable, as an owning closure's capture does
 
 #### Scenario: A var string is still not captured by value
-- **WHEN** `struct Button { val onClick: () -> Int }` is declared and `fun f(): Button { var s = "a"; val b = Button({ s.length }); s = "bb"; return b }` is checked
-- **THEN** the type checker emits `E4028` for `s`, saying that the variable `s` cannot be captured by value, with help suggesting a `val`
+- **WHEN** `struct Button { val onClick: () -> Int }` is declared and `fun f(): Button { var s = "a" + "!"; val b = Button({ s.length }); s = "bb" + "!"; return b }` runs with `fun main() { println(f().onClick()) }` under `--check-allocations`
+- **THEN** stdout is `3` and the exit status is 0: `s` lives in a shared cell, so the closure sees the reassigned string and the overwritten string is released cleanly
 
 #### Scenario: A string of an enclosing closure and of a default value
-- **WHEN** `fun store(f: escaping () -> Int): Int = f()`, `fun run(f: () -> Int): Int = f()` and `fun greet(s: &String): Int = s.length` are declared and `fun f(s: String): Int = run { store { greet(s) } }` and `fun g(a: String, p: () -> Int = { greet(a) }): Int = p()` are called by `fun main() { println(f("ab") + g("abc")) }` under `--check-allocations`
+- **WHEN** `fun store(f: () -> Int): Int = f()`, `inline fun run(f: () -> Int): Int = f()` and `fun greet(s: &String): Int = s.length` are declared and `fun f(s: String): Int = run { store { greet(s) } }` and `fun g(a: String, p: () -> Int = { greet(a) }): Int = p()` are called by `fun main() { println(f("ab") + g("abc")) }` under `--check-allocations`
 - **THEN** stdout is `5`, and the exit status is 0: each closure takes its own reference to the string, where it was `E4028`
 
 ### Requirement: Single-Owner Values Still Move
-The move rules MUST keep applying to every type that is neither `Copy` nor shared: a struct or enum that is not `Copy`, a `List<T>`, a `Heap<T>` and a function value. A second use of such a value after a move MUST be `E5001`, taking one from a field, an element or a borrow MUST be `E4017`, and moving one while it is borrowed MUST be `E5005`, each with the notes and help its requirement gives.
+The move rules MUST keep applying to every type that is neither `Copy` nor shared: a struct or enum that is not `Copy`, a `List<T>` and a `Heap<T>`. A second use of such a value after a move MUST be `E5001`, taking one from a field, an element or a borrow MUST be `E4017`, and moving one while it is borrowed MUST be `E5005`, each with the notes and help its requirement gives. A function value is shared, and none of these names one.
 
 #### Scenario: A struct holding a string still moves
 - **WHEN** `struct User { val name: String }`, `struct Team { val lead: User }` and `fun take(u: User): Int = u.name.length` are declared, and `fun a(u: User): Int { val v = u; return take(u) }`, `fun b(t: &Team): User = t.lead` and `fun c(u: User): Int { val r = &u; val n = take(u); return n + r.name.length }` are checked
@@ -912,3 +885,25 @@ A parameter of a counted type (a class, interface or string value, a word, an ar
 #### Scenario: An element given to a call that clears its list
 - **WHEN** `class Child(val id: Int)` and `fun clearing(xs: MutableList<Child>, c: Child): Int { xs.clear(); return c.id }` are declared and `fun main() { val xs = mutableListOf(Child(7)); println(clearing(xs, xs[0])) }` runs with `--check-allocations` in every counting mode
 - **THEN** stdout is `7`, and the exit status is 0
+
+### Requirement: Function Values Are Shared, Not Moved
+A consuming use of a value of function type MUST take a share of it, as for a class value, so the value stays usable. `E5001`, `E4017` and `E5005` MUST NOT name a function value, and `.clone()` on one MUST NOT be `E4018`: it gives the same value.
+
+#### Scenario: A function value used after it was given away
+- **WHEN** `fun store(f: () -> Int): Int = 1` is declared and `fun f(h: () -> Int): Int { store(h); val g = h; return h() + g() }` is checked
+- **THEN** the file passes `prism check`
+
+#### Scenario: A function value taken from a property
+- **WHEN** `class Row(val onClick: () -> Unit)` is declared and `fun f(r: Row): () -> Unit = r.onClick` is checked
+- **THEN** the file passes `prism check`, and `r.onClick` stays callable
+
+### Requirement: A Captured Var That Is Assigned Again Is Shared
+A local `var` that a closure owning its captures captures, and that is assigned after its declaration, MUST be one variable for the closure and its scope, as in Kotlin. It MUST be `E4028` only when its type has no word form (a struct, a payload enum, a `Heap<T>`), with help naming a class.
+
+#### Scenario: A counter written by a kept lambda
+- **WHEN** `fun counter(): () -> Int { var n = 0; return { n += 1; n } }` is declared and `fun main() { val next = counter(); println(next()); println(next()) }` runs with `--check-allocations`
+- **THEN** it prints `1` and `2`, reports no live allocation and exits with status 0
+
+#### Scenario: A struct variable written by a kept lambda rejected
+- **WHEN** `struct P { val x: Int }` is declared and `fun f(): () -> Unit { var p = P(1); return { p = P(2) } }` is checked
+- **THEN** the type checker emits `E4028` at the capture, with help naming a class

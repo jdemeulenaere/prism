@@ -101,21 +101,23 @@ Measured at the merge: a state read 292 instructions to 110 and a write 967 to 4
 
 What would reopen it: nothing short of leaving D-004.
 
-## D-025 (2026-11-17): Function values are shared objects of one word, and `inline` is the only marker
+## D-025 (2026-11-17; archived 2026-12-02): Function values are shared objects of one word, and `inline` is the only marker
 
-Proposed by `shared-function-values` (`openspec/changes/shared-function-values/design.md`); recorded now because the count optimizer's convention change and the state library's port are built against it.
+Decided, built across Groups 1–9, adversarially reviewed across every group plus a seven-point final pass, and archived by `shared-function-values` (`dfed5a0c`, completing Stage 2 of `docs/design/memory-model.md`); recorded because it replaces the two-word closure model, removes `escaping`/`&F`, and gives Compose idiomatic Kotlin callbacks.
 
 - **A function value is a reference to a counted closure object**, one word, like a class instance: stored, passed twice, captured, a type argument, an `Any`. This replaces "function values stay two words" in the memory model: two words have no word form, so every function in a list or a state would be boxed beside its environment.
 - **A lambda that is only called allocates nothing.** It is built in its caller's frame and promoted to the heap by the share that keeps it; one without captures is a static object.
-- **`inline fun` is the only thing a signature says about keeping**, with Kotlin's meaning: its function parameters are called, not kept, and their lambdas use the caller's variables in place. Every other function parameter may be kept, as in Kotlin. `escaping` and the function reference type `&F` leave the language. Nothing is expanded at calls yet.
+- **`inline fun` is the only thing a signature says about keeping**, with Kotlin's meaning: its function parameters are called, not kept, and their lambdas use the caller's variables in place. Every other function parameter may be kept, as in Kotlin. `escaping`, `&F`, `ParameterKind`, `CaptureMode::Pointer`, and legacy callback durability/escape analysis were deleted (−2,051 net lines in Group 7). Nothing is expanded at calls yet (`inline-functions` adds non-local returns and `reified`).
 - **A captured `var` that is assigned again is a shared cell**, as in Kotlin.
-- **`==` on function values** is the same lambda with equal captures; `===` on function types is an error, as on strings.
-- **A lambda stored in a property of the object it captures is part of that object** (D-024).
-- **A `return` without a label inside a lambda is an error** until non-local returns exist: today it leaves the lambda where Kotlin leaves the function.
+- **`==` on function values** is the same lambda with equal captures (Kotlin boxed float rules, cells by identity); `===` on statically function-typed operands is `E4002` naming `==`.
+- **Compose callbacks are memoized and skippable**, and `Modifier` is a `public data class` owning its callback shares directly (`counter click` −29.5%, 1,000-item `todo typing` −69.4% / 3.26× faster, 8/8 allocation records & 14/14 latency targets met).
+- **A lambda stored in a property of the object it captures is part of that object** (D-024, `OBJECT_LAYOUT_VERSION = 7`, zero extra inline instructions on non-part releases).
+- **Function types over class/interface type parameters (`class Button<T>(val onClick: (T) -> Unit)`)** compile direct lambdas and calls in word form with zero adapters, and use deduplicated checked `BodyOwner::FunctionAdapter` closures across differing forms (preventing heap-pollution `SIGSEGV`s) with `out`/`in` variance checked (`E4049`).
+- **A `return` without a label inside a lambda is an error** (`E4005`) until `inline-functions` adds non-local returns.
 
-Order: after `count-optimizer` group 4 and after `state-objects` (state as shared objects; without it a kept lambda holds a pointer into a composition slot, which a shared lambda cannot).
+Verified at archive (`dfed5a0c`): 6,963 tests passing, 170/170 `function-values/` + `generics/` under `PRISM_INJECT=all PRISM_COUNTS_SAMPLE=all`, 195/195 `callback_parameter_programs`, 0 `compile_timing` instruction misses, all 17 specs synced (`+33, ~33, -29`).
 
-What would reverse the one-word choice: the call of a lent function value or the creation of a frame closure missing the bounds of the design's D14 by more than the two-word form costs today.
+What would reverse the one-word choice: the call of a lent function value or the creation of a frame closure missing the bounds of the design's D14 by more than the two-word form costs today (verified met: lent call 1.0 insn, higher-order capturing 10.0 insns, capture-free 7.0 insns).
 
 ## D-024 (2026-11-17): No cycle collector (the user's decision)
 

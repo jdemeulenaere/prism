@@ -853,7 +853,7 @@ A top-level function, of the file or of an import, and a variant constructor use
 - **THEN** it prints `true`
 
 ### Requirement: Function Values Are Held, Moved and Dropped Like Other Values
-A function value MUST be storable in a struct field, an enum payload, a nullable, a local or a top-level `val`, and moved and returned like any value. Calling it after a move MUST run the same closure, and dropping it MUST release whatever it owns exactly once.
+A function value MUST be storable in a struct field, an enum payload, a nullable, a local, a property, a collection or a top-level `val`, and given and returned like any object: every holder shares one closure object. Calling it through any holder MUST run the same closure, and its last holder's release MUST release whatever it captured exactly once.
 
 #### Scenario: A struct holding a function value
 - **WHEN** `struct Task { val name: String, val run: () -> Int }` and `fun start(t: &Task): Int = t.run()` are declared and `fun main() { val t = Task("a".clone(), { 42 }); println(start(t)); val u = t; println(u.run()) }` runs with `--check-allocations`
@@ -870,6 +870,10 @@ A function value MUST be storable in a struct field, an enum payload, a nullable
 #### Scenario: Function values returned from a function
 - **WHEN** `fun pick(big: Bool): (Int) -> Int { if (big) return { n -> n * 100 }; return { n -> n + 1 } }` is declared and `fun main() { val f = pick(true); val g = pick(false); println(f(2)); println(g(2)) }` runs
 - **THEN** it prints `200` and then `3`
+
+#### Scenario: Two holders of one lambda
+- **WHEN** `class Row(val onClick: () -> Int)` is declared and `fun main() { val s = "a" + "b"; val f = { s.length }; val a = Row(f); val b = Row(f); println(a.onClick() + b.onClick() + f()) }` runs with `--check-allocations`
+- **THEN** it prints `6`, reports no live allocation and exits with status 0
 
 ### Requirement: Closures Run in Generic Code and Default Values
 A closure passed to a generic function, written inside a generic body or written in a parameter's default value MUST run as any closure does, at every instantiation.
@@ -917,7 +921,7 @@ A closure that owns its captures MUST keep the values it captured when it was bu
 - **THEN** it prints `3` and then `1`, reports no live allocation and exits with status 0
 
 ### Requirement: Owned Environments Are Freed Exactly Once
-An owned environment MUST be freed exactly once, when the function value that owns it is dropped: at the end of its owner's scope, when the variable holding it is assigned another value, or with the struct, enum, box or nullable holding it, and its owned captures MUST be dropped with it.
+A closure object on the heap MUST be freed exactly once, with its last reference: at the end of its last holder's scope, when the variable holding it is assigned another value, or with the object, struct, enum, box, collection or nullable holding it, and what it captured MUST be released with it. A closure in a frame or a static one MUST be freed by nothing.
 
 #### Scenario: Reassigning a variable frees the old environment
 - **WHEN** `fun make(s: String): () -> Int = { s.length }` and `fun main() { var h = make("a" + "b"); println(h()); h = make("cde"); println(h()) }` run with `--check-allocations`
@@ -1268,11 +1272,11 @@ An object whose type descriptor has no drop entry runs no code when its last sha
 - **THEN** the first of the two is no longer a live allocation when its release returns, inside the holder's drop entry, the second is still live when that entry returns, its own drop entry runs once afterwards, and no allocation is live at the end
 
 ### Requirement: Leaked Objects Are Reported With Their Type and Creation Site
-Under `--check-allocations`, objects still live when `main` returns MUST be listed after the line of live allocations: `allocation check: objects still live at exit: <n>`, then one line per type and creation site, `  <type>, created at <file>:<line>:<column>: <count>`, sorted by type name and then site, at most 20, then `  ... and <k> more`. The site MUST be where the share was constructed, or the call of the `@TrackCaller` function that constructed it.
+Under `--check-allocations`, objects still live when `main` returns MUST be listed after the line of live allocations: `allocation check: objects still live at exit: <n>`, then one line per type and creation site, `  <type>, created at <file>:<line>:<column>: <count>`, sorted by type name and then site, at most 20, then `  ... and <k> more`. The site MUST be where the share was constructed, the call of the `@TrackCaller` function that constructed it, or, for a closure object, where its lambda is written.
 
 #### Scenario: A leaked object names its type and creation site
-- **WHEN** `main.prism` declares `struct Model { var n: Int, var onChange: (() -> Unit)? }` and `fun main() { val m = Rc(Model(1, null)); m.onChange = { println(m.n) }; println("end") }`, `Rc(Model(1, null))` starting at line 8, column 13, and runs with `--check-allocations`
-- **THEN** stdout is `end`, stderr is exactly `allocation check: allocations still live at exit: 1 (48 bytes)`, `allocation check: objects still live at exit: 1` and `  main::Model, created at main.prism:8:13: 1`, one per line, and the exit status is 102: the closure's environment holds the share and is not traced, so no cycle is listed
+- **WHEN** `main.prism` declares `struct Model { var n: Int, var onChange: (() -> Unit)? }` and `fun main() { val m = Rc(Model(1, null)); m.onChange = { println(m.n) }; println("end") }`, `Rc(Model(1, null))` starting at line 8, column 13 and the lambda at line 9, column 18, and runs with `--check-allocations`
+- **THEN** stdout is `end`, stderr is exactly `allocation check: allocations still live at exit: 2 (56 bytes)`, `allocation check: objects still live at exit: 2`, `  () -> Unit, created at main.prism:9:18: 1`, `  main::Model, created at main.prism:8:13: 1`, `allocation check: reference cycles: 1` and `  main::Model (main.prism:8:13) -> () -> Unit (main.prism:9:18) -> main::Model (main.prism:8:13)`, one per line, and the exit status is 102: the closure object holds the share and is traced
 
 #### Scenario: A state names the call that created it
 - **WHEN** `main.prism` declares `struct Model { var me: Rc<Model>?, val count: MutableState<Int> }` and `fun main() { val m = Rc(Model(null, mutableStateOf(0))); m.me = m.clone(); println("end") }`, `Rc(` starting at line 9, column 13 and `mutableStateOf(0)` at column 28, and runs with `--check-allocations` and `import /prism/compose/runtime`
@@ -1494,13 +1498,6 @@ Under `--check-allocations`, an object of a class still live when `main` returns
 #### Scenario: A cycle of two classes
 - **WHEN** `main.prism` declares `class Parent { var child: Child? = null }`, `class Child(val parent: Parent)` and, on line 3, `fun main() { val p = Parent(); p.child = Child(p) }`, and runs with `--check-allocations`
 - **THEN** stderr holds `allocation check: objects still live at exit: 2`, `  main::Child, created at main.prism:3:42: 1`, `  main::Parent, created at main.prism:3:22: 1`, `allocation check: reference cycles: 1` and `  main::Parent (main.prism:3:22) -> main::Child (main.prism:3:42) -> main::Parent (main.prism:3:22)`, and the exit status is 102
-
-### Requirement: Objects Held Through Stored Function Values Are Listed Without a Cycle
-An object kept alive only through a function value stored in a property MUST be listed as live, without a cycle line, until closure environments are traced.
-
-#### Scenario: A callback stored in the object it captures
-- **WHEN** `class Model { var n: Int = 0; var onDone: (() -> Unit)? = null }` is declared and `fun main() { val m = Model(); m.onDone = { m.n += 1 } }` runs with `--check-allocations`
-- **THEN** stderr holds `allocation check: objects still live at exit: 1` and a line for `main::Model`, lists no cycle, and the exit status is 102
 
 ### Requirement: Class Operations Are Measured Against Targets
 On a release build, a timing benchmark (`class_timing`) MUST report, each against a baseline program: a read of a stored property of another file's class (target: 0.4 ns over the read in its own file); a checked read of a `String` and of a class property (0.3 ns over a proved read); a member call (1.2 ns over an extension on a struct reference); an object of two properties made and dropped (1.5 ns over `Rc` of a struct); and a class value passed down five calls, without a target.
@@ -1930,3 +1927,10 @@ A `prism run --watch` session and a checked run MUST report, when the program go
 #### Scenario: A run without the report
 - **WHEN** the same program runs with neither `--watch` nor `--check-allocations`
 - **THEN** it executes the instructions it executed before this requirement existed
+
+### Requirement: The Leak Report Follows Closures
+Under `--check-allocations`, a closure object still live when `main` returns MUST be listed among the leaked objects by its function type and the place its lambda is written, and what it captures MUST be found through it, so that a cycle through a lambda is reported as a cycle.
+
+#### Scenario: A callback stored in the object it captures
+- **WHEN** `class Model { var n: Int = 0; var onDone: (() -> Unit)? = null }` is declared and `fun main() { val m = Model(); m.onDone = { m.n += 1 } }` runs with `--check-allocations`
+- **THEN** stderr holds `allocation check: objects still live at exit: 2`, a line for `() -> Unit` created at the lambda, a line for `main::Model`, `allocation check: reference cycles: 1` and the path `main::Model (...) -> () -> Unit (...) -> main::Model (...)`, and the exit status is 102: the lambda is written to the model from outside it, so it is no part of the model (`function-values`)

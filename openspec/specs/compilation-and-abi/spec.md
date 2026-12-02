@@ -332,17 +332,6 @@ Phase 3 MUST build each instance from its generic's record and the definitions o
 - **WHEN** a file declares an interface `Shape`, a class `Square : Shape` overriding `equals`, a data class `Items(val n: Int)`, a class `Plain(val n: Int)` and `struct Holder(val items: Items, val shape: Shape, val plain: Plain?, val size: Int)`, and its `main` compares `listOf` of holders and keeps one in `mutableStateOf`, setting its value
 - **THEN** `prism run --check-allocations` prints what Kotlin prints: the instances lay out, drop and compare each object field as a reference, by its class's `equals` (`Items` and `Square` by value, `Plain` by identity)
 
-### Requirement: Escaping Parameters in the ABI
-Phase 1 MUST record whether each parameter of an exported function, and each parameter of every function type in an exported signature, is `escaping`, and the ABI hash MUST cover it, so an importer obtains the flags the exporter declared and is re-checked when one changes.
-
-#### Scenario: Escaping parameters round-trip
-- **WHEN** `lib/ui.prism` exports `public fun button(onClick: escaping () -> Unit, register: (escaping () -> Unit) -> Unit): Int` and `app/main.prism` imports `/lib/ui` and declares `fun greet(s: &String) {}` and `fun f(s: String): Int = button({ greet(s) }) { h -> h() }`
-- **THEN** `prism abi lib/ui.prism` shows `onClick: escaping () -> Unit` and `register: (escaping () -> Unit) -> Unit`, and `prism check app/main.prism` passes, the first closure owning `s`
-
-#### Scenario: Marking a parameter escaping changes the hashes
-- **WHEN** an exported `public fun store(f: () -> Unit): Int` becomes `public fun store(f: escaping () -> Unit): Int`
-- **THEN** the file's ABI hash changes, and an importing file is checked again
-
 ### Requirement: Monomorphization Hash of Generic Records
 Each generic function and extension of a file that passes Phase 2, private ones included, MUST have a Monomorphization Hash: the BLAKE3 hash of the canonical encoding of its generic record, which covers its elaborated MIR with source positions and the definitions of the types that MIR mentions. It MUST NOT be part of the ABI, and it MUST NOT depend on the body of any other declaration.
 
@@ -804,3 +793,10 @@ With `PRISM_ASSERT_TIMING=1`, on arm64 macOS, a construct whose cost per item is
 #### Scenario: A constant cost is seen
 - **WHEN** a change adds 3 % to the compilation of every loop over a `List<Int>`, every stage still growing linearly with the number of loops
 - **THEN** the construct `list-loop` misses its record, though no growth bound of `compile_timing` does
+
+### Requirement: Inline Modifiers in the ABI
+Phase 1 MUST record whether an exported function or member is `inline`, and whether each parameter of an exported `inline` function is `noinline` or `crossinline`, and the ABI hash MUST cover them, so an importer obtains the modifiers the exporter declared and is re-checked when one changes.
+
+#### Scenario: Inline modifiers round-trip
+- **WHEN** `lib/ops.prism` exports `public inline fun run(f: () -> Unit, noinline keep: () -> Unit, crossinline body: () -> Unit)`
+- **THEN** `prism abi lib/ops.prism` prints `public inline fun run(f: () -> Unit, noinline keep: () -> Unit, crossinline body: () -> Unit)`, and adding or removing `inline`, `noinline` or `crossinline` changes the file's ABI hash

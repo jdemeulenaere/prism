@@ -379,15 +379,15 @@ A comment that starts or ends a line and is printed at a place of "Written Line 
 - **THEN** the first becomes `val both = first && // one\n        second // two`, the operator before the comment that ends its row, and the second is identical to its input
 
 ### Requirement: Comments Before Closing Parentheses
-A comment before the `)` of a parenthesized expression, or between the empty parentheses of a call with a trailing lambda, MUST stay before that `)`, the empty parentheses kept. A comment before the type of an `escaping` parameter MUST stay before `escaping`. A comment that starts a line before the `{` of a block MUST move into the block, as one that ends a line does. Printed elsewhere, each would end a line where the grammar ends the expression, the call or the type.
+A comment before the `)` of a parenthesized expression, or between the empty parentheses of a call with a trailing lambda, MUST stay before that `)`, the empty parentheses kept. A comment that starts a line before the `{` of a block MUST move into the block, as one that ends a line does. Printed elsewhere, each would end a line where the grammar ends the expression or the call.
 
 #### Scenario: A comment before a closing parenthesis stays before it
 - **WHEN** formatting `fun f(a: Int, b: Int, c: Int): Int = (a + b // the base\n) * c` and, inside a function, `run( // why\n) { compute() }`
 - **THEN** the results are `fun f(a: Int, b: Int, c: Int): Int = (a + b // the base\n    ) * c` and `run(\n    // why\n) { compute() }`, each parsing as its input does
 
 #### Scenario: A comment before an escaping parameter stays before escaping
-- **WHEN** formatting `fun g(h: /* kept */ escaping () -> Int): Int = h()`
-- **THEN** the result is identical to its input
+- **WHEN** formatting `fun g(h: /* kept */ () -> Int): Int = h()`
+- **THEN** the result is identical to its input (`escaping` left the language, so the comment stays directly before the function type)
 
 #### Scenario: A comment on its own line before an opening brace moves into the block
 - **WHEN** formatting a `when` branch written `Box.Of(var n)\n    /* counted */ ->\n    /* once */ {\n        n += 1\n        n\n    }`
@@ -448,13 +448,6 @@ A template whose expression parts hold a comment, were written over several line
 - **WHEN** formatting `val s = "a ${when (n) {\n    1 -> "one"\n    else -> "many" // plural\n}} b"`
 - **THEN** the template is printed exactly as written, after `val s = ` on its first line, with the comment once, and formatting the result again leaves it unchanged
 
-### Requirement: Escaping Modifiers Are Kept
-The formatter MUST print `escaping` before each parameter type that has it, in declarations and in function types, followed by one space, and keep `compose` after it.
-
-#### Scenario: Escaping parameters formatted
-- **WHEN** formatting `fun b(o:escaping ()->Unit,f:escaping (()->Unit)?=null){}` and `fun c(content:escaping compose ()->Unit,r:(escaping ()->Unit)->Unit){}`
-- **THEN** the results are `fun b(o: escaping () -> Unit, f: escaping (() -> Unit)? = null) {}` and `fun c(content: escaping compose () -> Unit, r: (escaping () -> Unit) -> Unit) {}`
-
 ### Requirement: Closure Headers Are Kept as Written
 The formatter MUST print a closure's header exactly when it was written, including the empty header `{ -> }`, and MUST NOT add, remove or rename a closure parameter, so a closure using the implicit `it` stays without a header.
 
@@ -477,15 +470,15 @@ The formatter MUST print each annotation of a declaration on its own line, in th
 - **THEN** the results are `@Keeper\npublic struct C(private val handle: Int)` and `@DrivesComposition\n@ExplicitGroupsComposable\npublic fun f(): Unit {}`
 
 ### Requirement: Receivers and Context Parameters Are Printed
-The formatter MUST print a function type's receiver as written, with no space around its `.` and one space after `compose`, `mut` and `escaping`, and MUST print a context parameter on its own line directly above the rest of its declaration, as `context(name: Type)`. Comments before a declaration MUST stay above its context line.
+The formatter MUST print a function type's receiver as written, with no space around its `.` and one space after `compose` and `mut`, and MUST print a context parameter on its own line directly above the rest of its declaration, as `context(name: Type)`. Comments before a declaration MUST stay above its context line.
 
 #### Scenario: Receiver types and contexts printed
-- **WHEN** formatting `fun f(a: ColumnScope . ()->Unit, b: escaping  compose  mut Builder.(Int)->Unit) {}` and `// Weight.` followed by `context( scope : RowScope ) public fun Modifier.weight(w: Double): Modifier = this`
-- **THEN** the results are `fun f(a: ColumnScope.() -> Unit, b: escaping compose mut Builder.(Int) -> Unit) {}`, and `// Weight.`, `context(scope: RowScope)` and `public fun Modifier.weight(w: Double): Modifier = this` on three lines
+- **WHEN** formatting `fun f(a: ColumnScope . ()->Unit, b: compose  mut Builder.(Int)->Unit) {}` and `// Weight.` followed by `context( scope : RowScope ) public fun Modifier.weight(w: Double): Modifier = this`
+- **THEN** the results are `fun f(a: ColumnScope.() -> Unit, b: compose mut Builder.(Int) -> Unit) {}`, and `// Weight.`, `context(scope: RowScope)` and `public fun Modifier.weight(w: Double): Modifier = this` on three lines
 
 #### Scenario: A reference to a function type with a receiver keeps its parentheses
-- **WHEN** formatting `fun g(p: & ( MeasureScope.(Int)->Int ), q: &mut(Builder.()->Unit)) {}`
-- **THEN** the result is `fun g(p: &(MeasureScope.(Int) -> Int), q: &mut (Builder.() -> Unit)) {}`, which parses to the same types: without its parentheses, the reference would read as the function type's receiver
+- **WHEN** formatting `fun g(p: MeasureScope.(Int) -> Int, q: mut Builder.() -> Unit) {}`
+- **THEN** the result is identical to its input (function reference types `&(R.() -> T)` left the language and are rejected with `E2001`)
 
 ### Requirement: Imports Are Sorted
 The formatter MUST print a file's import lines sorted by their text after `import`, a root-anchored path (`/a/b`) comparing with its leading `/`, so root-anchored imports come before sibling ones, a group comparing as its directory followed by `/{`, and lines of the same text keeping their order, and the names of a group sorted the same way. When a comment lies between the first import and the end of the last import line, the formatter MUST keep the imports and the names in their written order.
@@ -736,3 +729,10 @@ A group without a trailing comma or a comment inside its braces that does not fi
 #### Scenario: The study programs' declarations are fixed points
 - **WHEN** `prism fmt --check` runs on files holding `calc.kt`'s `sealed interface Expr`, `feed.kt`'s `FeedUiState`, `todo.kt`'s `TodoFilter` and `settings.kt`'s `SettingsUiState` with their `when`s, copied as written
 - **THEN** it reports no change
+
+### Requirement: Inline Modifiers Are Printed
+The formatter MUST print `inline` before `fun` in Kotlin's canonical modifier order, and `noinline` or `crossinline` before the parameter name of an `inline` function, each followed by one space.
+
+#### Scenario: Inline modifiers formatted
+- **WHEN** formatting `public  inline  fun  run( f : ()->Unit,  noinline  keep : ()->Unit,  crossinline  body : ()->Unit ) {}`
+- **THEN** the result is `public inline fun run(f: () -> Unit, noinline keep: () -> Unit, crossinline body: () -> Unit) {}`

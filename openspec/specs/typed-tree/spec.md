@@ -468,11 +468,15 @@ An assignment of a writable extension property MUST be a call of its setter's pa
 - **THEN** the first statement is `call operator = main::Counter.count#set` with a shared receiver borrow of the dereferenced `c` and the literal `2`, the second a block binding a borrow of the dereferenced `c` whose call of `main::Counter.count#set` adds `1` to a call of `main::Counter.count`, and the body of `main::Counter.count#set` assigns the parameter `value` to the field `n` of `this`
 
 ### Requirement: Kept Arguments and Captures Are Recorded
-The typed tree MUST record, for each reference argument of a composable call, whether it is durable, passed through a share (with the `Rc` place shared) or moved into the composition, and for each capture of a closure the composition keeps, whether it is copied, a pointer, a share or moved. `prism dump-typed-tree` MUST print them (`durable`, `share`, `moved`; `copy`, `pointer`, `share`, `move`).
+The typed tree MUST record, for each reference argument of a composable call, whether it is durable, passed through a share (with the `Rc` place shared) or moved into the composition, and for each capture of an owning lambda, whether it is copied, a share, a cell or moved. `prism dump-typed-tree` MUST print them (`durable`, `share`, `moved`; `copy`, `share`, `cell`, `move`). No capture of a lambda MUST be recorded as a pointer into the composition.
 
 #### Scenario: A row's argument and its callback's captures
-- **WHEN** `prism dump-typed-tree` runs on a file declaring `struct Todo { val id: Int, var done: Bool }`, `compose fun Row(t: &Todo, onClick: &() -> Unit) { }` and `compose fun Rows(items: &SnapshotStateList<Rc<Todo>>) { for (t in items) { Row(t, onClick = { t.done = true; println(t.id) }) } }`
-- **THEN** the first argument of `Row` is printed as `share`, the closure as `moved`, and its capture of `t` as `share`
+- **WHEN** `prism dump-typed-tree` runs on a file declaring `struct Todo { val id: Int, var done: Bool }`, `compose fun Row(t: &Todo, onClick: () -> Unit) { }` and `compose fun Rows(items: &SnapshotStateList<Rc<Todo>>) { for (t in items) { Row(t, onClick = { t.done = true; println(t.id) }) } }`
+- **THEN** the first argument of `Row` is printed as `share`, and the closure's capture of `t` as `share`
+
+#### Scenario: A callback captured by a callback
+- **WHEN** `class Item(val id: Int)` is declared and `prism dump-typed-tree main.prism` runs on a file holding `compose fun Row(item: Item, onPick: (Int) -> Unit) { Button(onClick = { onPick(item.id) }) { Text("x") } }`
+- **THEN** the lambda given to `onClick` records `share onPick` and `copy item.id`
 
 ### Requirement: Increments Are Compound Assignments
 An increment whose value is discarded MUST be the compound assignment statement that `x += 1` or `x -= 1` is, with the literal `1`, or `1.0` for a `Double`, as its value. One whose value is used MUST be a block: for a postfix operator a binding of the target's value, the compound assignment, and a read of the binding as the block's value; for a prefix operator the compound assignment and a read of the target. Indices of the target are bound first, once each.
@@ -697,3 +701,10 @@ A delegated local MUST appear in the typed tree as a hidden local initialized by
 #### Scenario: Delegated local read and write in the typed tree
 - **WHEN** `prism dump-typed-tree` runs on `fun f() { var x by mutableStateOf(1); x = x + 1 }`
 - **THEN** the tree declares the hidden delegate local initialized by `mutableStateOf(1)`, reads `x` via `State.getValue(null, kproperty("x"))`, and writes `x` via `MutableState.setValue(null, kproperty("x"), ...)`
+
+### Requirement: Lambdas Record Their Kind and Their Cells
+The typed tree MUST record whether each lambda borrows its captures (the argument of an inline parameter) or owns them, and, for each local `var` an owning lambda captures and that is assigned after its declaration, that the variable is a cell. `prism dump-typed-tree` MUST print the kind (`borrowing`, `owning`) and `cell` on such a variable and on its captures.
+
+#### Scenario: A counter's variable is a cell
+- **WHEN** `prism dump-typed-tree main.prism` runs on a file holding `fun counter(): () -> Int { var n = 0; return { n += 1; n } }`
+- **THEN** it prints `n` as a `cell`, and the lambda as `owning` with the capture `cell n`

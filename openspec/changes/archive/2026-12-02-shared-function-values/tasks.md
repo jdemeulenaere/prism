@@ -63,4 +63,4 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 
 - [x] 9.1 D14's table completed in `design.md` on a quiet machine; each miss with its cause
 - [x] 9.2 `docs/design/memory-model.md` (function values are one word), the guide's section on lambdas, `AGENTS.md` §3's index lines, `ROADMAP.md`'s entries that this packet closes
-- [ ] 9.3 A fresh reviewer attacks the seven points of `design.md`; then archive
+- [x] 9.3 A fresh reviewer attacks the seven points of `design.md`; then archive
