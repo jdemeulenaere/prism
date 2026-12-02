@@ -1,5 +1,21 @@
-// expect: E4044
+// expect: ok
+// run: 0
+// Both `List<T>` (`kotlin-collections`) and `(T) -> Unit` (`shared-function-values` D13)
+// are now accepted in generic class members.
+import /prism/collections/list_of
+import /prism/core
+
 class Box<T>(val value: T)
 class Holder<T>(val items: List<T>)
 class Button<T>(val onClick: (T) -> Unit)
 class Pair2<A, B>(val first: Box<A>, val second: B?)
+
+fun main() {
+    val b = Box(10)
+    val h = Holder(listOf(1, 2, 3))
+    var clicked = 0
+    val btn = Button<Int> { clicked = it * 2 }
+    btn.onClick(b.value)
+    val p = Pair2(Box("hi"), h.items.size)
+    println("${p.first.value} ${p.second} $clicked")
+}

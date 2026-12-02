@@ -370,8 +370,29 @@ impl TypeChecker {
             }
         }
 
+        // A checked property is stored as the nullable of its type (D13 of `classes`); a property
+        // of a type parameter or generic function type stores its erased ABI form (D3 of
+        // `generic-classes`, D13 of `shared-function-values`).
+        let storage = self.ty(target_id);
+        let value_erased =
+            if storage != target_ty && target_ty != Type::Error && storage != Type::Error {
+                match (&storage, &target_ty) {
+                    (Type::Nullable(inner), target)
+                        if !matches!(target, Type::Nullable(_))
+                            && (*target == **inner
+                                || (target.is_function_value() && inner.is_function_value())) =>
+                    {
+                        inner.as_ref().clone()
+                    }
+                    _ => storage.clone(),
+                }
+            } else {
+                target_ty.clone()
+            };
         let reported = self.errors.len();
-        let value_id = self.with_consuming(true, |c| c.check_expr(value, &target_ty));
+        let value_id = self.with_consuming(true, |c| {
+            c.check_expr_in_form(value, &target_ty, &value_erased, Origin::Value)
+        });
         // `m = 5` for a box `m`: the value fits the contents, which `*m = 5` writes (D5 of
         // `heap-boxes`).
         if let (Some(name), Type::Heap(contents), [TypeError::TypeMismatch { found, help, .. }]) =
@@ -389,13 +410,14 @@ impl TypeChecker {
                 }
             }
         }
-        // A checked property is stored as the nullable of its type (D13 of `classes`).
-        let storage = self.ty(target_id);
-        // A property of a type parameter stores the word (D3 of `generic-classes`).
-        let value_id = if storage.is_word() && !target_ty.is_word() && target_ty != storage {
-            self.word_of(value_id)
+        let value_id = if self.ty(value_id) != storage {
+            if storage.is_word() && !self.ty(value_id).is_word() {
+                self.word_of(value_id)
+            } else {
+                self.coerce_to(value_id, &storage)
+            }
         } else {
-            self.coerce_to(value_id, &storage)
+            value_id
         };
         let kind = TreeStatementKind::Assign {
             target: target_id,

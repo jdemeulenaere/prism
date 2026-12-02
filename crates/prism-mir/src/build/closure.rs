@@ -10,10 +10,10 @@
 //! A function name or variant constructor read as a value is an adapter: a closure without
 //! captures that calls the function or builds the variant (D7 of `closures`).
 
-use super::Builder;
+use super::{Builder, FunctionAdapterKey};
 use crate::mir::{
-    AggregateKind, BodyOwner, Callee, Capture as MirCapture, LocalDeclaration, LocalId, LocalKind,
-    Operand, Place, Projection, Rvalue,
+    AggregateKind, BodyId, BodyOwner, BorrowOrigin, Callee, Capture as MirCapture, Constant,
+    LocalDeclaration, LocalId, LocalKind, Operand, Place, Projection, Rvalue, TerminatorKind,
 };
 use prism_ast::Span;
 use prism_typed_tree::{
@@ -157,7 +157,7 @@ impl Builder<'_> {
                 .map(|of| match (of, self.tree.written(of)) {
                     (_, Some(written)) => written.clone(),
                     (WrittenOf::Local(local), None) => self.tree.locals[local].ty.clone(),
-                    (WrittenOf::Closure(_), None) => ty.clone(),
+                    (WrittenOf::Closure(_) | WrittenOf::AdapterFrom(_), None) => ty.clone(),
                 })
                 .collect();
             lowered.written_signature = Some(written);
@@ -534,5 +534,579 @@ impl Builder<'_> {
         let local = self.new_temporary(to.clone(), span);
         self.assign(Place::local(local), rvalue, span);
         Operand::Move(Place::local(local), span)
+    }
+
+    /// Lowers [`prism_typed_tree::CoercionKind::AdaptFunction`] (D13 of `shared-function-values`):
+    /// wraps `value` (of function type, or nullable of one) in a 1-capture adapter closure whose
+    /// body is cached per `(from_written, to_written, borrowing)` pair across the compilation unit
+    /// (or per generic function body when inside a polymorphic generic function).
+    pub(super) fn lower_function_adapter(
+        &mut self,
+        destination: Option<&Place>,
+        value: ExpressionId,
+        coercion_id: ExpressionId,
+        to_lowered: &Type,
+        borrowing: bool,
+        span: Span,
+    ) {
+        let Some(destination) = destination else {
+            self.expression_into(None, value);
+            return;
+        };
+        let from_lowered = self.expression(value).ty.clone();
+        let from_written = normalize_class_words(
+            self.tree
+                .written(WrittenOf::AdapterFrom(coercion_id))
+                .unwrap_or(&from_lowered),
+        );
+        let to_written = normalize_class_words(
+            self.tree
+                .written(WrittenOf::Closure(coercion_id))
+                .unwrap_or(to_lowered),
+        );
+        if from_written == to_written && from_lowered == *to_lowered {
+            self.expression_into(Some(destination), value);
+            return;
+        }
+
+        // Nullable function values (`((A) -> B)?`): switch on tag so `null` allocates nothing.
+        if let (Type::Nullable(from_inner), Type::Nullable(to_inner)) = (&from_written, &to_written)
+        {
+            let temporary = self.new_temporary(from_lowered.clone(), span);
+            self.expression_into(Some(&Place::local(temporary)), value);
+            if self.current.is_none() {
+                return;
+            }
+            let adapter_id =
+                self.get_or_build_function_adapter(from_inner, to_inner, false, coercion_id, span);
+            let to_inner_lowered = to_inner.lowered_classes();
+            let (present, absent) = self.switch_on_tag(Place::local(temporary), span);
+            // Moved out where present, `null` where absent: no drop is needed.
+            self.record_moved(temporary);
+
+            self.current = Some(present);
+            self.push_scope(span);
+            let payload = Operand::Move(Place::local(temporary).project(Projection::Payload), span);
+            let adapted = self.new_temporary(to_inner_lowered, span);
+            self.assign(
+                Place::local(adapted),
+                Rvalue::Closure {
+                    body: adapter_id,
+                    captures: vec![MirCapture::Owned(payload)],
+                },
+                span,
+            );
+            self.assign(
+                destination.clone(),
+                Rvalue::WrapNullable(Operand::Move(Place::local(adapted), span)),
+                span,
+            );
+            self.pop_scope();
+            let present_end = self.current;
+
+            self.current = Some(absent);
+            self.assign(
+                destination.clone(),
+                Rvalue::Use(Operand::Constant(Constant::Null(to_lowered.clone()))),
+                span,
+            );
+            let absent_end = self.current;
+            self.join(&[present_end, absent_end], span);
+            return;
+        }
+
+        let capture = if borrowing {
+            // Peel an enclosing `Share` so an inline parameter is borrowed directly in place
+            // without ever sharing or promoting a borrowing closure.
+            let place_expr = match &self.expression(value).kind {
+                ExpressionKind::Share { place } => *place,
+                _ => value,
+            };
+            let place = self.place(place_expr);
+            if self.current.is_none() {
+                return;
+            }
+            MirCapture::Borrowed(place)
+        } else {
+            let operand = self.operand(value);
+            if self.current.is_none() {
+                return;
+            }
+            self.record_operand_moved(&operand);
+            MirCapture::Owned(operand)
+        };
+        let adapter_id = self.get_or_build_function_adapter(
+            &from_written,
+            &to_written,
+            borrowing,
+            coercion_id,
+            span,
+        );
+        self.assign(
+            destination.clone(),
+            Rvalue::Closure {
+                body: adapter_id,
+                captures: vec![capture],
+            },
+            span,
+        );
+    }
+
+    /// Returns the cached adapter closure body for `(from_written, to_written, borrowing)`,
+    /// building it once if absent. Non-polymorphic adapters live in the file-wide
+    /// `BodyOwner::FunctionAdapter` cache; adapters inside a polymorphic generic function live as
+    /// child `BodyOwner::Closure` bodies so `GenericRecord` carries them across files.
+    fn get_or_build_function_adapter(
+        &mut self,
+        from_written: &Type,
+        to_written: &Type,
+        borrowing: bool,
+        coercion_id: ExpressionId,
+        span: Span,
+    ) -> BodyId {
+        let key = FunctionAdapterKey {
+            from: from_written.clone(),
+            to: to_written.clone(),
+            borrowing,
+        };
+        let polymorphic = !self.type_parameters.is_empty();
+        if polymorphic {
+            if let Some(&id) = self.local_adapters.get(&key) {
+                return id;
+            }
+        } else if let Some(&id) = self.bodies.adapters.get(&key) {
+            return id;
+        }
+
+        let (
+            Type::Fn {
+                is_compose: from_compose,
+                params: from_params_written,
+                ret: from_ret_written,
+                ..
+            },
+            Type::Fn {
+                is_compose: to_compose,
+                params: to_params_written,
+                ret: to_ret_written,
+                ..
+            },
+        ) = (from_written, to_written)
+        else {
+            panic!(
+                "internal error: function adapter between {} and {}",
+                from_written, to_written
+            );
+        };
+
+        let adapter_id = self.bodies.reserve();
+        let owner = if polymorphic {
+            let index = self.closure_count;
+            self.closure_count += 1;
+            self.local_adapters.insert(key, adapter_id);
+            BodyOwner::Closure {
+                parent: self.id,
+                index,
+            }
+        } else {
+            let name = format!(
+                "{}{} => {}",
+                if borrowing { "borrow " } else { "" },
+                from_written.qualified(),
+                to_written.qualified()
+            );
+            self.bodies.adapters.insert(key, adapter_id);
+            BodyOwner::FunctionAdapter { name }
+        };
+
+        let origin = (polymorphic && *to_compose).then(|| self.closure_origin(coercion_id));
+        let from_lowered = from_written.lowered_classes();
+        let to_ret_lowered = to_ret_written.lowered_classes();
+        let from_ret_lowered = from_ret_written.lowered_classes();
+        let from_params_lowered: Vec<Type> = from_params_written
+            .iter()
+            .map(Type::lowered_classes)
+            .collect();
+
+        let mut adapter = Builder::new(
+            self.file,
+            self.types,
+            &mut *self.bodies,
+            self.tree,
+            adapter_id,
+            owner,
+            span,
+        );
+        adapter.is_compose = *to_compose;
+        adapter.start_regions(None);
+        adapter.origin = origin;
+        adapter.type_parameters = self.type_parameters.clone();
+        adapter.set_return_type(to_ret_lowered.clone(), span);
+
+        let arg_locals: Vec<LocalId> = to_params_written
+            .iter()
+            .map(|param| adapter.add_argument(param.lowered_classes(), None, None, span))
+            .collect();
+
+        // Capture 0: the adapted inner function value.
+        let inner_local = adapter.add_local(LocalDeclaration {
+            ty: from_lowered,
+            kind: LocalKind::Capture,
+            mutable: false,
+            is_cell: false,
+            name: Some("inner".to_string()),
+            binding: None,
+            is_inline_parameter: false,
+            span,
+            scope_rank: 0,
+        });
+        adapter.capture_count = 1;
+
+        // If any incoming parameter is `Nothing` (e.g. reading `Button<*>.onClick`), the adapter
+        // can never be invoked at runtime.
+        if to_params_written.contains(&Type::Nothing) {
+            adapter.terminate(TerminatorKind::Unreachable, span);
+        } else {
+            adapter.push_scope(span);
+            let mut call_operands = Vec::with_capacity(arg_locals.len());
+            for (&arg_local, from_p, to_p) in arg_locals
+                .iter()
+                .zip(to_params_written.iter())
+                .zip(from_params_written.iter())
+                .map(|((l, to_p), from_p)| (l, to_p, from_p))
+            {
+                let operand =
+                    adapter.convert_adapter_local(arg_local, from_p, to_p, true, coercion_id, span);
+                call_operands.push(operand);
+            }
+
+            let returns = **from_ret_written != Type::Nothing;
+            let same_return = adapter_types_identical(from_ret_written, to_ret_written);
+            let call_dest = if same_return {
+                Place::return_place()
+            } else {
+                Place::local(adapter.new_temporary(from_ret_lowered.clone(), span))
+            };
+            adapter.emit_call(
+                Callee::Value(Place::local(inner_local), span),
+                call_operands,
+                from_params_lowered,
+                Vec::new(),
+                call_dest.clone(),
+                *from_compose,
+                returns,
+                span,
+            );
+            if !same_return && adapter.current.is_some() {
+                let converted = adapter.convert_adapter_local(
+                    call_dest.local,
+                    from_ret_written,
+                    to_ret_written,
+                    false,
+                    coercion_id,
+                    span,
+                );
+                adapter.assign(Place::return_place(), Rvalue::Use(converted), span);
+            }
+            adapter.pop_scope();
+            if adapter.current.is_some() {
+                adapter.emit_return();
+            }
+        }
+
+        let mut lowered = adapter.finish();
+        if !borrowing {
+            lowered.ownership_reason = Some(prism_typed_tree::OwnershipReason {
+                span,
+                kind: prism_typed_tree::OwnershipReasonKind::NotInlineArgument,
+            });
+        }
+        if to_written.mentions_class()
+            || to_written.mentions_function_parameter()
+            || from_written.mentions_class()
+            || from_written.mentions_function_parameter()
+        {
+            lowered.written_signature = Some(vec![to_written.clone(), from_written.clone()]);
+        }
+        self.bodies.fill(adapter_id, lowered);
+        adapter_id
+    }
+
+    /// Converts the value in `local` (a lent parameter when `is_param`, else an owned temporary)
+    /// from written type `from_written` to written type `to_written` inside an adapter closure.
+    fn convert_adapter_local(
+        &mut self,
+        local: LocalId,
+        from_written: &Type,
+        to_written: &Type,
+        is_param: bool,
+        coercion_id: ExpressionId,
+        span: Span,
+    ) -> Operand {
+        let from_lowered = from_written.lowered_classes();
+        let to_lowered = to_written.lowered_classes();
+        let read_local = |builder: &mut Self, ty: &Type| {
+            if builder.is_copy(ty) {
+                Operand::Copy(Place::local(local), span)
+            } else {
+                Operand::Move(Place::local(local), span)
+            }
+        };
+
+        if adapter_types_identical(from_written, to_written) {
+            return read_local(self, &from_lowered);
+        }
+
+        // Recursive function-type adaptation (non-nullable or nullable).
+        if from_written.is_function_value() && to_written.is_function_value() {
+            let dest = self.new_temporary(to_lowered.clone(), span);
+            if let (Type::Nullable(from_inner), Type::Nullable(to_inner)) =
+                (from_written, to_written)
+            {
+                let source_local = if is_param {
+                    let shared = self.new_temporary(from_lowered.clone(), span);
+                    self.share_into(Place::local(shared), Place::local(local), span);
+                    shared
+                } else {
+                    local
+                };
+                let inner_adapter = self.get_or_build_function_adapter(
+                    from_inner,
+                    to_inner,
+                    false,
+                    coercion_id,
+                    span,
+                );
+                let to_inner_lowered = to_inner.lowered_classes();
+                let (present, absent) = self.switch_on_tag(Place::local(source_local), span);
+                self.record_moved(source_local);
+
+                self.current = Some(present);
+                self.push_scope(span);
+                let payload = Operand::Move(
+                    Place::local(source_local).project(Projection::Payload),
+                    span,
+                );
+                let adapted = self.new_temporary(to_inner_lowered, span);
+                self.assign(
+                    Place::local(adapted),
+                    Rvalue::Closure {
+                        body: inner_adapter,
+                        captures: vec![MirCapture::Owned(payload)],
+                    },
+                    span,
+                );
+                self.assign(
+                    Place::local(dest),
+                    Rvalue::WrapNullable(Operand::Move(Place::local(adapted), span)),
+                    span,
+                );
+                self.pop_scope();
+                let present_end = self.current;
+
+                self.current = Some(absent);
+                self.assign(
+                    Place::local(dest),
+                    Rvalue::Use(Operand::Constant(Constant::Null(to_lowered))),
+                    span,
+                );
+                let absent_end = self.current;
+                self.join(&[present_end, absent_end], span);
+                return Operand::Move(Place::local(dest), span);
+            }
+
+            let inner_operand = if is_param {
+                let shared = self.new_temporary(from_lowered.clone(), span);
+                self.share_into(Place::local(shared), Place::local(local), span);
+                Operand::Move(Place::local(shared), span)
+            } else {
+                let op = Operand::Move(Place::local(local), span);
+                self.record_operand_moved(&op);
+                op
+            };
+            let inner_adapter = self.get_or_build_function_adapter(
+                from_written,
+                to_written,
+                false,
+                coercion_id,
+                span,
+            );
+            self.assign(
+                Place::local(dest),
+                Rvalue::Closure {
+                    body: inner_adapter,
+                    captures: vec![MirCapture::Owned(inner_operand)],
+                },
+                span,
+            );
+            return Operand::Move(Place::local(dest), span);
+        }
+
+        // `Nothing?` holds only `null`.
+        if matches!(to_written, Type::Nullable(inner) if **inner == Type::Nothing) {
+            return Operand::Constant(Constant::Null(to_lowered));
+        }
+
+        // Widening into `Any` or `Any?` (never narrowing `Any?` to `Any`, and never narrowing to
+        // an interface).
+        if to_written.is_word()
+            && !(matches!(from_lowered, Type::Nullable(_)) && to_lowered == Type::Any)
+        {
+            if from_lowered == to_lowered {
+                return read_local(self, &from_lowered);
+            }
+            if from_lowered == Type::Any && matches!(to_lowered, Type::Nullable(_)) {
+                let tmp = self.new_temporary(to_lowered, span);
+                let operand = read_local(self, &from_lowered);
+                self.assign(Place::local(tmp), Rvalue::WrapNullable(operand), span);
+                return Operand::Move(Place::local(tmp), span);
+            }
+            let operand = read_local(self, &from_lowered);
+            let tmp = self.new_temporary(to_lowered, span);
+            self.assign(Place::local(tmp), Rvalue::Box(operand), span);
+            return Operand::Move(Place::local(tmp), span);
+        }
+
+        // Narrowing out of a word (`Any` or `Any?`) into a concrete type, interface, or function
+        // type parameter: checked unbox preserving exact interface/function target types.
+        if from_lowered.is_word() {
+            let unbox_ty = adapter_unbox_target(to_written);
+            let is_param_ty = matches!(&unbox_ty, Type::Parameter(_))
+                || matches!(&unbox_ty, Type::Nullable(inner) if matches!(inner.as_ref(), Type::Parameter(_)));
+            let unbox_operand = if is_param || self.is_copy(&unbox_ty) || is_param_ty {
+                let borrow_ty = Type::Reference {
+                    mutable: false,
+                    inner: Box::new(from_lowered),
+                };
+                let borrow = self.new_temporary(borrow_ty, span);
+                self.assign(
+                    Place::local(borrow),
+                    Rvalue::Borrow {
+                        mutable: false,
+                        place: Place::local(local),
+                        origin: BorrowOrigin::Operator,
+                    },
+                    span,
+                );
+                Operand::Move(Place::local(borrow), span)
+            } else {
+                let op = Operand::Move(Place::local(local), span);
+                self.record_operand_moved(&op);
+                op
+            };
+            let unboxed = self.new_temporary(unbox_ty.clone(), span);
+            self.assign(Place::local(unboxed), Rvalue::Unbox(unbox_operand), span);
+            if unbox_ty != to_lowered {
+                let result = self.new_temporary(to_lowered, span);
+                self.assign(
+                    Place::local(result),
+                    Rvalue::Use(Operand::Move(Place::local(unboxed), span)),
+                    span,
+                );
+                return Operand::Move(Place::local(result), span);
+            }
+            return if self.is_copy(&to_lowered) {
+                Operand::Copy(Place::local(unboxed), span)
+            } else {
+                Operand::Move(Place::local(unboxed), span)
+            };
+        }
+
+        // Fallback (e.g. non-word subtyping / nullable wrapping).
+        let operand = read_local(self, &from_lowered);
+        self.convert_operand(operand, &from_lowered, &to_lowered, span)
+    }
+}
+
+/// Replaces any class/interface type parameter (`ParameterOwner::Class`) with `Any?` so adapter
+/// cache keys and names are independent of parameter names (`T` vs `A` vs `Any?`).
+fn normalize_class_words(ty: &Type) -> Type {
+    match ty {
+        Type::Parameter(p) if p.is_class_parameter() => Type::Nullable(Box::new(Type::Any)),
+        Type::Nullable(inner) => normalize_class_words(inner).nullable(),
+        Type::Reference { mutable, inner } => Type::Reference {
+            mutable: *mutable,
+            inner: Box::new(normalize_class_words(inner)),
+        },
+        Type::Heap(inner) => Type::Heap(Box::new(normalize_class_words(inner))),
+        Type::Rc(inner) => Type::Rc(Box::new(normalize_class_words(inner))),
+        Type::Class { id, arguments } => Type::Class {
+            id: id.clone(),
+            arguments: arguments.iter().map(normalize_class_words).collect(),
+        },
+        Type::Interface { id, arguments } => Type::Interface {
+            id: id.clone(),
+            arguments: arguments.iter().map(normalize_class_words).collect(),
+        },
+        Type::Struct { id, arguments } => Type::Struct {
+            id: id.clone(),
+            arguments: arguments.iter().map(normalize_class_words).collect(),
+        },
+        Type::Enum { id, arguments } => Type::Enum {
+            id: id.clone(),
+            arguments: arguments.iter().map(normalize_class_words).collect(),
+        },
+        Type::Fn {
+            is_compose,
+            receiver,
+            params,
+            ret,
+        } => Type::Fn {
+            is_compose: *is_compose,
+            receiver: *receiver,
+            params: params.iter().map(normalize_class_words).collect(),
+            ret: Box::new(normalize_class_words(ret)),
+        },
+        other => other.clone(),
+    }
+}
+
+/// Whether `from_written` and `to_written` require no conversion inside a function adapter.
+fn adapter_types_identical(from_written: &Type, to_written: &Type) -> bool {
+    if from_written == to_written {
+        return true;
+    }
+    // Two function types that differ only in `receiver` flag have identical ABI.
+    if let (
+        Type::Fn {
+            is_compose: fc,
+            params: fp,
+            ret: fr,
+            ..
+        },
+        Type::Fn {
+            is_compose: tc,
+            params: tp,
+            ret: tr,
+            ..
+        },
+    ) = (from_written, to_written)
+    {
+        return fc == tc
+            && fp.len() == tp.len()
+            && fp
+                .iter()
+                .zip(tp)
+                .all(|(a, b)| adapter_types_identical(a, b))
+            && adapter_types_identical(fr, tr);
+    }
+    false
+}
+
+/// The target type of `Rvalue::Unbox` inside a function adapter: keeps written interfaces and
+/// function types mentioning classes/interfaces unlowered so `lower_unbox` tests their exact
+/// runtime hierarchy or function-type fingerprint (matching `prism-typed-tree/src/classes.rs`).
+fn adapter_unbox_target(written: &Type) -> Type {
+    let keep = match written {
+        Type::Interface { .. } | Type::Fn { .. } => true,
+        Type::Nullable(inner) => {
+            matches!(inner.as_ref(), Type::Interface { .. } | Type::Fn { .. })
+        }
+        _ => false,
+    };
+    if keep {
+        written.clone()
+    } else {
+        written.lowered_classes()
     }
 }

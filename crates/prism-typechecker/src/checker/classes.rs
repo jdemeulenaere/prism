@@ -1706,7 +1706,7 @@ impl TypeChecker {
             // member functions, from which an override in another file takes its form (D9
             // and task 10.1 of `generic-classes`). A class that is not generic counts too: a
             // member it introduces gives its overrides its own form.
-            let signatures = class
+            let mut signatures: HashMap<String, (Type, bool)> = class
                 .functions
                 .iter()
                 .map(|member| {
@@ -1729,6 +1729,35 @@ impl TypeChecker {
                     )
                 })
                 .collect();
+            for property in &class.properties {
+                if let Some(ty) = property
+                    .ty
+                    .as_ref()
+                    .map(|ty| type_from_abi(ty, &class_parameters))
+                {
+                    let through_accessors = interface || property.is_overridable();
+                    let default_getter = property.default_getter && !through_accessors;
+                    let default_setter = property.default_setter && !through_accessors;
+                    if !default_getter {
+                        signatures.insert(
+                            property.name.clone(),
+                            (
+                                Type::function(property.compose_getter, Vec::new(), ty.clone()),
+                                property.modifiers.is_override,
+                            ),
+                        );
+                    }
+                    if property.is_var && !default_setter {
+                        signatures.insert(
+                            format!("{}{}", property.name, SETTER_SUFFIX),
+                            (
+                                Type::function(false, vec![ty], Type::Unit),
+                                property.modifiers.is_override,
+                            ),
+                        );
+                    }
+                }
+            }
             self.hidden_member_signatures.insert(id.clone(), signatures);
             for member in class.functions.iter().filter(|member| member.is_operator) {
                 let parameters = crate::types::abi_signature(member, &class_parameters);
@@ -3485,8 +3514,23 @@ impl TypeChecker {
                 }
             })
             .collect();
-        let checked =
-            self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span);
+        let erased_params: Option<Vec<Type>> = substitute.then(|| {
+            declared_params
+                .iter()
+                .map(|declared| {
+                    super::generic_members::erased_member_type(declared, target_arguments)
+                })
+                .collect()
+        });
+        let checked = self.check_call_arguments_in_form(
+            &params,
+            erased_params.as_deref(),
+            &param_names,
+            &defaults,
+            vararg,
+            args,
+            span,
+        );
         let NormalizedArguments {
             mut arguments,
             mut evaluation_order,
@@ -3510,10 +3554,14 @@ impl TypeChecker {
         };
         if substitute {
             for (argument, declared) in arguments.iter_mut().zip(&declared_params) {
-                if let (prism_typed_tree::Argument::Written(node), true) =
-                    (argument, super::generic_members::is_word_position(declared))
-                {
-                    *node = self.word_of(*node);
+                if let (prism_typed_tree::Argument::Written(node), true) = (
+                    argument,
+                    super::generic_members::has_erased_position(declared),
+                ) {
+                    let erased =
+                        super::generic_members::erased_member_type(declared, target_arguments);
+                    let node_span = self.builder.span_of(*node);
+                    *node = self.convert_to_form(*node, &erased, node_span);
                 }
             }
         }
@@ -3904,11 +3952,12 @@ impl TypeChecker {
             .types
             .property_type(id, &[], index)
             .unwrap_or(Type::Error);
-        // A property of a type parameter is the word in the object; any other is read as its
-        // type with the receiver's arguments (D3 of `generic-classes`).
+        // A property of a type parameter is the word in the object, and one of a generic
+        // function type is its erased calling form (D3 of `generic-classes`, D13 of
+        // `shared-function-values`).
         let storage = match &arguments {
-            Some(_) if super::generic_members::is_word_position(&declared) => {
-                super::generic_members::nullable_any()
+            Some(arguments) if super::generic_members::has_erased_position(&declared) => {
+                super::generic_members::erased_member_type(&storage, arguments)
             }
             Some(arguments) => storage.substitute(arguments),
             None => storage,
@@ -3925,7 +3974,10 @@ impl TypeChecker {
         if for_write || !self.types.is_checked_property(id, index) {
             return field;
         }
-        let declared = match &arguments {
+        let payload_ty = match &arguments {
+            Some(arguments) if super::generic_members::has_erased_position(&declared) => {
+                super::generic_members::erased_member_type(&declared, arguments)
+            }
             Some(arguments) => declared.substitute_projected(arguments, true),
             None => declared,
         };
@@ -3934,7 +3986,7 @@ impl TypeChecker {
                 storage: field,
                 checked: true,
             },
-            declared,
+            payload_ty,
             span,
         )
     }
@@ -4496,10 +4548,13 @@ impl TypeChecker {
             evaluation_order,
         } = normalized;
         for (argument, declared) in arguments.iter_mut().zip(params) {
-            if let (prism_typed_tree::Argument::Written(node), true) =
-                (argument, super::generic_members::is_word_position(declared))
-            {
-                *node = self.word_of(*node);
+            if let (prism_typed_tree::Argument::Written(node), true) = (
+                argument,
+                super::generic_members::has_erased_position(declared),
+            ) {
+                let erased = super::generic_members::erased_member_type(declared, &solution);
+                let node_span = self.builder.span_of(*node);
+                *node = self.convert_to_form(*node, &erased, node_span);
             }
         }
         let recorded: Vec<Type> = params

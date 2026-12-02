@@ -133,23 +133,32 @@ impl TypeChecker {
 }
 
 /// Where a class's type parameter sits in a member's declared type that a word cannot fill
-/// (D5): inside a list, a struct, an enum, a box, a share, a reference or a function type.
-fn word_cannot_fill(ty: &Type, inside: bool) -> bool {
+/// (D5 of `generic-classes`, relaxed for top-level function types by D13 of
+/// `shared-function-values`): inside a struct, an enum, a box, a share, a reference, or inside a
+/// function type that is itself a type argument of a class or interface (such as
+/// `List<(T) -> Unit>`, whose erased element reads cannot know the adapter form).
+fn word_cannot_fill(ty: &Type, inside_non_word: bool, inside_object_arg: bool) -> bool {
     match ty {
-        Type::Parameter(parameter) => inside && parameter.is_class_parameter(),
-        Type::Nullable(inner) => word_cannot_fill(inner, inside),
-        // A class's or an interface's arguments are words.
+        Type::Parameter(parameter) => inside_non_word && parameter.is_class_parameter(),
+        Type::Nullable(inner) => word_cannot_fill(inner, inside_non_word, inside_object_arg),
+        // A class's or an interface's arguments are words, but a function type over `T` inside
+        // an erased container's type argument (`List<(T) -> Unit>`, `Box<(T) -> Unit>`) cannot be
+        // adapted at container boundaries.
         Type::Class { arguments, .. } | Type::Interface { arguments, .. } => arguments
             .iter()
-            .any(|argument| word_cannot_fill(argument, inside)),
+            .any(|argument| word_cannot_fill(argument, inside_non_word, true)),
         Type::Heap(inner) | Type::Rc(inner) | Type::Reference { inner, .. } => {
-            word_cannot_fill(inner, true)
+            word_cannot_fill(inner, true, inside_object_arg)
         }
         Type::Struct { arguments, .. } | Type::Enum { arguments, .. } => arguments
             .iter()
-            .any(|argument| word_cannot_fill(argument, true)),
+            .any(|argument| word_cannot_fill(argument, true, inside_object_arg)),
         Type::Fn { params, ret, .. } => {
-            params.iter().any(|param| word_cannot_fill(param, true)) || word_cannot_fill(ret, true)
+            let nested = inside_non_word || inside_object_arg;
+            params
+                .iter()
+                .any(|param| word_cannot_fill(param, nested, inside_object_arg))
+                || word_cannot_fill(ret, nested, inside_object_arg)
         }
         _ => false,
     }
@@ -345,14 +354,14 @@ impl TypeChecker {
             } else {
                 lowered.clone()
             };
-            if member && word_cannot_fill(&filled, false) {
+            if member && word_cannot_fill(&filled, false, false) {
                 self.errors.push(TypeError::InvalidClassDeclaration {
                     message: format!(
-                        "'{}': a type parameter of a class inside a list, a struct, a box or a function type in a member's declared type is not supported yet",
+                        "'{}': a type parameter of a class inside a struct, an enum, a box, a reference, or a function type in a class or interface type argument is not supported yet",
                         filled
                     ),
                     help: Some(
-                        "declare an extension function, which is instantiated per type argument, or take a 'fun interface' over the parameter instead of a function type"
+                        "declare an extension function, which is instantiated per type argument, or use a class or interface over the parameter"
                             .to_string(),
                     ),
                     span: written.span,
@@ -542,6 +551,45 @@ fn without_unsafe_variance(lowered: &Type, written: &prism_ast::types::Type) -> 
                     .zip(type_args)
                     .map(|(argument, written)| without_unsafe_variance(argument, written))
                     .collect(),
+            }
+        }
+        (
+            Type::Fn {
+                is_compose,
+                receiver,
+                params,
+                ret,
+            },
+            TypeKind::Function {
+                receiver: written_receiver,
+                params: written_params,
+                return_type: written_ret,
+                ..
+            },
+        ) => {
+            let offset = usize::from(*receiver && written_receiver.is_some());
+            if params.len() == offset + written_params.len() {
+                let mut stripped = Vec::with_capacity(params.len());
+                if let (true, Some(w_recv)) = (*receiver, written_receiver) {
+                    stripped.push(match &params[0] {
+                        Type::Reference { mutable, inner } => Type::Reference {
+                            mutable: *mutable,
+                            inner: Box::new(without_unsafe_variance(inner, &w_recv.ty)),
+                        },
+                        other => without_unsafe_variance(other, &w_recv.ty),
+                    });
+                }
+                for (param, w_param) in params[offset..].iter().zip(written_params) {
+                    stripped.push(without_unsafe_variance(param, w_param));
+                }
+                Type::Fn {
+                    is_compose: *is_compose,
+                    receiver: *receiver,
+                    params: stripped,
+                    ret: Box::new(without_unsafe_variance(ret, written_ret)),
+                }
+            } else {
+                lowered.clone()
             }
         }
         _ => lowered.clone(),

@@ -401,6 +401,10 @@ impl Printer<'_> {
                 CoercionKind::Unbox => "coerce unbox".to_string(),
                 CoercionKind::UnboxOrNull => "coerce unbox or null".to_string(),
                 CoercionKind::Number => "coerce number".to_string(),
+                CoercionKind::AdaptFunction { borrowing: false } => "coerce adapt".to_string(),
+                CoercionKind::AdaptFunction { borrowing: true } => {
+                    "coerce adapt borrowing".to_string()
+                }
             },
             // The tested type is printed resolved, its nominal types qualified.
             ExpressionKind::TypeTest {

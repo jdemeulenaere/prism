@@ -76,6 +76,7 @@ impl MirFile {
                 format!("{}#try{}", self.body_name(*parent), index)
             }
             BodyOwner::Restart { function } => format!("{}#restart", self.body_name(*function)),
+            BodyOwner::FunctionAdapter { name } => format!("{}#fn-adapter({})", self.module, name),
         }
     }
 
@@ -108,7 +109,8 @@ impl MirFile {
             | BodyOwner::Default { .. }
             | BodyOwner::Closure { .. }
             | BodyOwner::Try { .. }
-            | BodyOwner::Restart { .. } => {
+            | BodyOwner::Restart { .. }
+            | BodyOwner::FunctionAdapter { .. } => {
                 let keyword = match body.owner {
                     BodyOwner::Function(_) => "fun",
                     BodyOwner::Default { .. } => "default",

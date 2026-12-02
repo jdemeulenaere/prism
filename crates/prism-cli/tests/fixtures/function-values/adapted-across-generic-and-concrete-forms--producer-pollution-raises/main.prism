@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+// Extracting `() -> String` from a polluted `Producer<Int>` cast to `Producer<String>` MUST check
+// the return value on the way out and raise `ClassCastException` cleanly with zero leaks.
+import /prism/core
+
+class Producer<out T>(val make: () -> T)
+
+fun main() {
+    val any: Any = Producer<Int> { 42 }
+    val p = any as Producer<String>
+    val g: () -> String = p.make
+    println(g().length)
+}

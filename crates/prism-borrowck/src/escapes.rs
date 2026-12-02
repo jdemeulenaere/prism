@@ -29,7 +29,7 @@ pub(crate) fn check_escapes(
     borrows: &BorrowSet,
     flow: &Results<LoanFlow>,
 ) -> (Vec<BorrowError>, HashSet<LoanId>) {
-    let mut errors = check_inline_parameters(body);
+    let mut errors = check_inline_parameters(file, body);
     let mut escaped = HashSet::new();
     // Every non-inline function parameter is a keepable shared owning closure
     // (`shared-function-values` D4/D5). Only bodies holding a `@Keeper` struct need the loan-flow
@@ -283,7 +283,8 @@ impl Escapes<'_> {
                 BodyOwner::Function(_)
                 | BodyOwner::Closure { .. }
                 | BodyOwner::Restart { .. }
-                | BodyOwner::Try { .. } => "returned here",
+                | BodyOwner::Try { .. }
+                | BodyOwner::FunctionAdapter { .. } => "returned here",
                 BodyOwner::Value(_) => "assigned to a top-level value here",
                 BodyOwner::Default { .. } => "returned as a default value here",
             });
@@ -494,12 +495,19 @@ fn is_direct_discriminant_place(place: &Place) -> bool {
 }
 
 /// Extracts the direct source local of a simple forwarding rvalue (`Share`, `Use`, `Subtype`,
-/// `WrapNullable`), returning `None` for any other rvalue or indirect place.
-fn simple_forward_source(rvalue: &Rvalue) -> Option<LocalId> {
+/// `WrapNullable`, or a borrowing function-form adapter), returning `None` for any other rvalue
+/// or indirect place.
+fn simple_forward_source(file: &MirFile, rvalue: &Rvalue) -> Option<LocalId> {
     let place = match rvalue {
         Rvalue::Share(place) => place,
         Rvalue::Use(operand) | Rvalue::Subtype(operand) | Rvalue::WrapNullable(operand) => {
             operand.place()?
+        }
+        Rvalue::Closure { body, captures } if file.bodies[*body].owner.is_function_adapter() => {
+            match captures.as_slice() {
+                [Capture::Borrowed(place)] => place,
+                _ => return None,
+            }
         }
         _ => return None,
     };
@@ -569,7 +577,7 @@ fn visit_rvalue_reads(rvalue: &Rvalue, fallback: Span, mut visit: impl FnMut(&Pl
 /// other use — storing in a local/field/property/element/cell, returning, boxing, capturing
 /// in a lambda or object, passing to a non-inline / `noinline` / `crossinline` / generic
 /// parameter, or flowing through a conditional/elvis — is `E5007` with help naming `noinline`.
-fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
+fn check_inline_parameters(file: &MirFile, body: &Body) -> Vec<BorrowError> {
     let n = body.locals.len();
     let mut origin: Vec<Option<LocalId>> = vec![None; n];
     let mut any_inline = false;
@@ -603,7 +611,7 @@ fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
                         let d = dest.local.index();
                         writes[d] = writes[d].saturating_add(1);
                         if body.locals[dest.local].kind == LocalKind::Temporary {
-                            forward_source[d] = simple_forward_source(rvalue);
+                            forward_source[d] = simple_forward_source(file, rvalue);
                         }
                     } else {
                         let d = dest.local.index();
@@ -809,7 +817,7 @@ fn check_inline_parameters(body: &Body) -> Vec<BorrowError> {
                     // Allowed form 4: linear forwarding to a temporary whose `origin` is `Some`.
                     if dest.projections.is_empty()
                         && origin[dest.local.index()].is_some()
-                        && simple_forward_source(rvalue).is_some()
+                        && simple_forward_source(file, rvalue).is_some()
                     {
                         continue;
                     }

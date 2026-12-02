@@ -1,0 +1,84 @@
+// expect: ok
+// run: 0
+// Generic interfaces, overrides (methods and properties), subclasses, secondary constructors,
+// joining-class thunks, anonymous `object :`, and `fun interface` SAM with function types.
+import /prism/core
+
+interface Mapper<A, B> {
+    fun map(a: A, fn: (A) -> B): B
+    val defaultFn: (A) -> B
+}
+
+interface Callback<T> {
+    val onEvent: (T) -> Unit
+    var handler: (T) -> Int
+    fun subscribe(fn: (T) -> Unit)
+}
+
+class IntCallback(
+    override val onEvent: (Int) -> Unit,
+    override var handler: (Int) -> Int,
+) : Callback<Int> {
+    var count = 0
+    override fun subscribe(fn: (Int) -> Unit) {
+        fn(count)
+        count += 1
+    }
+}
+
+open class Base<T>(var onClick: (T) -> Unit)
+
+class IntSub(f: (Int) -> Unit) : Base<Int>(f) {
+    constructor(offset: Int, sink: (Int) -> Unit) : this({ n -> sink(n + offset) })
+}
+
+open class IntRunner {
+    open fun run(f: (Int) -> Int): Int = f(10)
+}
+
+interface Runner<T> {
+    fun run(f: (T) -> T): T
+}
+
+class JoinedRunner : IntRunner(), Runner<Int>
+
+fun interface Transform<A, B> {
+    fun apply(a: A, fn: (A) -> B): B
+}
+
+fun main() {
+    var total = 0
+    val ic = IntCallback({ total += it }, { it * 2 })
+    ic.onEvent(5)
+    val r1 = ic.handler(4)
+    ic.subscribe { total += it + 10 }
+
+    val cb: Callback<Int> = ic
+    cb.onEvent(6)
+    val r2 = cb.handler(3)
+    cb.handler = { it + 100 }
+    val r3 = ic.handler(1)
+    cb.subscribe { total += it * 10 }
+
+    val sub1 = IntSub { total += it }
+    sub1.onClick(2)
+    val sub2 = IntSub(100) { total += it }
+    sub2.onClick(3)
+
+    val jr = JoinedRunner()
+    val j1 = jr.run { it + 1 }
+    val runner: Runner<Int> = jr
+    val j2 = runner.run { it * 3 }
+
+    val mapper: Mapper<Int, String> = object : Mapper<Int, String> {
+        override fun map(a: Int, fn: (Int) -> String): String = fn(a)
+        override val defaultFn: (Int) -> String = { "d=$it" }
+    }
+    val m1 = mapper.map(7) { "v=$it" }
+    val m2 = mapper.defaultFn(8)
+
+    val tr = Transform<Int, Int> { a, fn -> fn(a) + 1 }
+    val t1 = tr.apply(9) { it * 2 }
+
+    println("$total $r1 $r2 $r3 $j1 $j2 $m1 $m2 $t1")
+}

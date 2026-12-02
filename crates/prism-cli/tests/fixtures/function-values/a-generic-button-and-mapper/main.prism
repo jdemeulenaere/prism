@@ -1,0 +1,63 @@
+// expect: ok
+// run: 0
+// Generic Button<T> and Mapper<A, B> across every word-form type argument using direct lambdas
+// and direct calls (zero adapter allocation), including return@label and function-typed T.
+import /prism/core
+
+interface Named {
+    val label: String
+}
+
+class Pet(override val label: String) : Named
+
+enum class Color { Red, Blue }
+
+class Button<T>(val item: T, val onClick: (T) -> Unit) {
+    fun click() {
+        onClick(item)
+    }
+}
+
+class Mapper<A, B>(val seed: A, val f: (A) -> B) {
+    fun run(): B = f(seed)
+}
+
+fun main() {
+    var out = ""
+    Button(41) { n -> out = "$out int=${n + 1}" }.click()
+    Button(100L) { n -> out = "$out long=${n + 2L}" }.click()
+    Button(3.toByte()) { n -> out = "$out byte=${n.toInt() + 1}" }.click()
+    Button(5.toShort()) { n -> out = "$out short=${n.toInt() + 1}" }.click()
+    Button(2.5) { d -> out = "$out dbl=${d * 2.0}" }.click()
+    Button(1.5f) { f -> out = "$out flt=${f + 0.5f}" }.click()
+    Button(true) { b -> out = "$out bool=${!b}" }.click()
+    Button('A') { c -> out = "$out char=$c" }.click()
+    Button("hi") { s -> out = "$out str=$s!" }.click()
+    Button(Pet("Rex")) { p -> out = "$out cls=${p.label}" }.click()
+    val named: Named = Pet("Dot")
+    Button<Named>(named) { n -> out = "$out iface=${n.label}" }.click()
+    Button(Color.Blue) { c -> out = "$out enum=$c" }.click()
+    val optNull: Int? = null
+    val optSome: Int? = 7
+    Button<Int?>(optNull) { x -> out = "$out null=${x ?: -1}" }.click()
+    Button<Int?>(optSome) { x -> out = "$out some=${x ?: -1}" }.click()
+
+    // Function type as T, including a frame closure promoted to word form.
+    val base = 10
+    val fnBtn = Button<() -> Int>({ base + 5 }) { fn -> out = "$out fn=${fn()}" }
+    fnBtn.click()
+
+    // Mapper with inferred B, explicit types, return@Mapper, and conditional direct lambdas.
+    val m1 = Mapper(41) {
+        if (it < 0) {
+            return@Mapper 0
+        }
+        it + 1
+    }
+    val m2 = Mapper<String, Int>("abcd") { it.length }
+    val flag = true
+    val m3 = Mapper<Int, Int>(10, if (flag) ({ x -> x * 3 }) else ({ x -> x - 1 }))
+    val directCall = m1.f(99) + m2.f("xy") + m3.f(4)
+    println(out)
+    println("${m1.run()} ${m2.run()} ${m3.run()} $directCall")
+}

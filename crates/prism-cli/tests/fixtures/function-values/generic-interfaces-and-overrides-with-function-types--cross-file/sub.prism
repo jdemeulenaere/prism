@@ -1,0 +1,10 @@
+import lib
+
+public class IntCallback(override val onEvent: (Int) -> Unit) : Callback<Int> {
+    override fun transform(x: Int, fn: (Int) -> Int): Int = fn(x)
+}
+
+public fun fireThroughInterface(cb: Callback<Int>, v: Int): Int {
+    cb.onEvent(v)
+    return cb.transform(v) { it * 2 }
+}

@@ -1,0 +1,2 @@
+ int=42 long=102 byte=4 short=6 dbl=5.0 flt=2.0 bool=false char=A str=hi! cls=Rex iface=Dot enum=Blue null=-1 some=7 fn=15
+42 4 30 114

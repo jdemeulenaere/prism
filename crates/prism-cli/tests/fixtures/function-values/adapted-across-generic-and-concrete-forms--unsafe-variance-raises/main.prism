@@ -1,0 +1,14 @@
+// expect: ok
+// run: 101
+// `@UnsafeVariance` lets a `Bad<String>` be viewed as `Bad<Any>` without a cast; passing an `Int`
+// into the adapted `(String) -> Unit` MUST raise `ClassCastException` cleanly with zero leaks.
+import /prism/core
+
+class Bad<out T>(val onClick: (@UnsafeVariance T) -> Unit)
+
+fun main() {
+    val f: (String) -> Unit = { s -> println(s.length) }
+    val b: Bad<Any> = Bad<String>(f)
+    b.onClick("ok")
+    b.onClick(42)
+}

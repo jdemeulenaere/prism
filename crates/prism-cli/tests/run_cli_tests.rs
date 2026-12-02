@@ -4102,3 +4102,91 @@ fn nullable_ref_throwable_reports_nullable_headline() {
         err
     );
 }
+
+/// function-values: D13 direct word-form compilation of lambdas, direct calls of adapted generic
+/// properties, and coinciding forms (`() -> Unit`, `(Any?) -> Unit`, generic-to-generic `Sub<T>`)
+/// MUST emit zero `#fn-adapter` bodies in MIR and CLIF.
+#[test]
+fn generic_function_direct_lambdas_calls_and_coinciding_forms_emit_no_adapters() {
+    let directory = single_file(
+        "generic_fn_zero_adapter",
+        "import /prism/core\n\
+         open class Base<T>(var onClick: (T) -> Unit)\n\
+         class Sub<T>(f: (T) -> Unit) : Base<T>(f)\n\
+         class Mapper<A, B>(val f: (A) -> B)\n\
+         class Opt<T>(var onClick: ((T) -> Int)?)\n\
+         class Ping<T>(val run: () -> Unit)\n\
+         fun main() {\n\
+             var n = 0\n\
+             val b = Base<Int> { n += it }\n\
+             b.onClick(5)\n\
+             b.onClick = { n += it * 2 }\n\
+             b.onClick(3)\n\
+             val m = Mapper<Int, Int> { it + 1 }\n\
+             val r = m.f(10)\n\
+             val o = Opt<Int> { it + 2 }\n\
+             val or = o.onClick?.invoke(4) ?: 0\n\
+             val fUnit: () -> Unit = { n += 1 }\n\
+             val p = Ping<Int>(fUnit)\n\
+             val gUnit: () -> Unit = p.run\n\
+             gUnit()\n\
+             val fAny: (Any?) -> Unit = { x -> n += (x as Int) }\n\
+             val ba = Sub<Any?>(fAny)\n\
+             ba.onClick(7)\n\
+             println(\"$n $r $or\")\n\
+         }\n",
+    );
+    let dump = prism(&["dump-mir", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let mir = stdout(&dump);
+    assert!(
+        !mir.contains("#fn-adapter"),
+        "direct lambdas, direct calls, and coinciding forms should emit no adapter bodies:\n{}",
+        mir
+    );
+    let run = prism(&["run", "--check-allocations", "main.prism"], &directory);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run).trim(), "19 11 6");
+}
+
+/// function-values: D13 adapter closures are emitted once per `(from_form, to_form)` pair in a
+/// unit, NOT once per call site.
+#[test]
+fn generic_function_adapters_deduplicate_per_calling_form_pair() {
+    let directory = single_file(
+        "generic_fn_adapter_dedup",
+        "import /prism/core\n\
+         class Mapper<A, B>(var f: (A) -> B) {\n\
+             fun apply(x: A, g: (A) -> B): B = g(x)\n\
+         }\n\
+         fun main() {\n\
+             val f1: (Int) -> Int = { it + 1 }\n\
+             val f2: (Int) -> Int = { it + 2 }\n\
+             val f3: (Int) -> Int = { it + 3 }\n\
+             val m1 = Mapper<Int, Int>(f1)\n\
+             val m2 = Mapper<Int, Int>(f2)\n\
+             m1.f = f3\n\
+             val a = m1.apply(10, f1) + m2.apply(10, f2)\n\
+             val g1: (Int) -> Int = m1.f\n\
+             val g2: (Int) -> Int = m2.f\n\
+             val g3: (Int) -> Int = m1.f\n\
+             println(a + g1(1) + g2(1) + g3(1))\n\
+         }\n",
+    );
+    let dump = prism(&["dump-mir", "main.prism"], &directory);
+    assert_eq!(dump.status.code(), Some(0), "{}", stderr(&dump));
+    let mir = stdout(&dump);
+    let adapter_defs: Vec<&str> = mir
+        .lines()
+        .filter(|line| line.starts_with("closure ") && line.contains("#fn-adapter("))
+        .collect();
+    assert_eq!(
+        adapter_defs.len(),
+        2,
+        "expected exactly 1 adapter body per direction (2 total), got:\n{:#?}",
+        adapter_defs
+    );
+    let run = prism(&["run", "--check-allocations", "main.prism"], &directory);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run).trim(), "34");
+}

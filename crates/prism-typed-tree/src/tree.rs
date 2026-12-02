@@ -403,6 +403,10 @@ pub struct Body {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WrittenOf {
     Closure(ExpressionId),
+    /// The written source function type of a [`CoercionKind::AdaptFunction`] expression, kept
+    /// alongside [`Self::Closure`] (its written target type) so adapters preserve exact interface
+    /// and class types across class lowering.
+    AdapterFrom(ExpressionId),
     Local(LocalId),
 }
 
@@ -1591,6 +1595,11 @@ pub enum CoercionKind {
     /// conversion (`n.toLong()`) is a call of [`BuiltinFunction::ConvertNumber`]; both lower to
     /// one conversion.
     Number,
+    /// A function value (or nullable of one) adapted between its compiled calling form and a
+    /// generic class/interface member's erased word form (D13 of `shared-function-values`):
+    /// lowered to a shared adapter closure body per `(from, to)` pair, with `borrowing` set when
+    /// the adapted value sits directly in an `inline` parameter argument position.
+    AdaptFunction { borrowing: bool },
 }
 
 impl CoercionKind {

@@ -1,0 +1,11 @@
+// expect: E4044
+// Unsupported occurrences of class type parameters still emit E4044:
+// inside a struct, under a reference (including receiver `T.() -> Unit` and `(&T) -> Unit`),
+// and inside a function type given as a type argument of a class or interface.
+struct Wrap<T>(val x: T)
+class BadStruct<T>(val w: Wrap<T>)
+class BadRef<T>(val f: (&T) -> Unit)
+class BadRecv<T>(val f: T.() -> Unit)
+class BadListFn<T>(val fns: List<(T) -> Unit>)
+class Box<T>(val value: T)
+class BadBoxFn<T>(val boxed: Box<(T) -> Unit>)

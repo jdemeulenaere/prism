@@ -453,12 +453,6 @@ impl TypeChecker {
             && matches!(clone_target(&receiver_ty, is_safe_nav).0, Type::Fn { .. })
         {
             let (fn_ty, nullable) = clone_target(&receiver_ty, is_safe_nav);
-            let (joined, base) = if nullable {
-                self.open_chain(receiver)
-            } else {
-                (None, receiver)
-            };
-            let callee_node = self.peel_reference_nodes(base);
             let call_expected = if nullable {
                 expected.and_then(|ty| match ty {
                     Type::Nullable(inner) => Some(inner.as_ref()),
@@ -467,6 +461,42 @@ impl TypeChecker {
             } else {
                 expected
             };
+            // Direct `?.invoke(...)` on an adapted nullable generic function value (e.g.
+            // `button.onClick?.invoke(42)`): unwrap the adapter before opening the safe-nav
+            // chain so the stored erased closure is called directly with zero adapter allocation.
+            if nullable {
+                let peeled = self.peel_reference_nodes(receiver);
+                let is_nullable_fn_adapter = matches!(
+                    self.builder.kind(peeled),
+                    ExpressionKind::Coerce {
+                        value: inner,
+                        kind: prism_typed_tree::CoercionKind::AdaptFunction { .. },
+                    } if matches!(self.ty(*inner), Type::Nullable(ref f) if matches!(**f, Type::Fn { .. }))
+                );
+                if is_nullable_fn_adapter {
+                    if let Some((unwrapped, Type::Nullable(erased_fn))) =
+                        self.unwrap_adapt_function(peeled)
+                    {
+                        let (joined, base) = self.open_chain(unwrapped);
+                        let call = self.call_fn_value_in_form(
+                            callee,
+                            base,
+                            fn_ty,
+                            *erased_fn,
+                            type_arguments,
+                            args,
+                            span,
+                        );
+                        return self.close_chain(joined, call, SafeNavigationOrigin::Written, span);
+                    }
+                }
+            }
+            let (joined, base) = if nullable {
+                self.open_chain(receiver)
+            } else {
+                (None, receiver)
+            };
+            let callee_node = self.peel_reference_nodes(base);
             let call = self.call_with_type(
                 callee,
                 Some(callee_node),
@@ -1503,8 +1533,33 @@ impl TypeChecker {
         };
         let checked = if type_parameters.is_empty() {
             self.reject_type_arguments(&format!("extension '{}'", member), type_arguments);
-            self.check_call_arguments(&params, &param_names, &defaults, vararg, args, span)
-                .map(|normalized| (normalized, params, ret, Vec::new()))
+            let erased_params: Option<Vec<Type>> =
+                declared_signature.as_ref().map(|(declared, _)| {
+                    let class_args = class_arguments.as_deref().unwrap_or(&[]);
+                    declared
+                        .iter()
+                        .zip(&params)
+                        .map(|(declared, checked)| {
+                            if super::generic_members::has_erased_position(declared)
+                                || super::generic_members::crosses_form(declared, checked)
+                            {
+                                super::generic_members::erased_member_type(declared, class_args)
+                            } else {
+                                checked.clone()
+                            }
+                        })
+                        .collect()
+                });
+            self.check_call_arguments_in_form(
+                &params,
+                erased_params.as_deref(),
+                &param_names,
+                &defaults,
+                vararg,
+                args,
+                span,
+            )
+            .map(|normalized| (normalized, params, ret, Vec::new()))
         } else {
             let signature = GenericSignature {
                 owner: format!("extension '{}.{}'", extension.receiver, member),
@@ -1543,7 +1598,8 @@ impl TypeChecker {
                 ret,
                 type_arguments,
             )) => {
-                // Values given for word positions become words (D3 of `generic-classes`).
+                // Values given for word or erased function positions take their ABI form (D3 of
+                // `generic-classes`, D13 of `shared-function-values`).
                 let mut arguments = arguments;
                 let recorded_params = match &declared_signature {
                     Some((declared, _)) => {
@@ -1552,13 +1608,18 @@ impl TypeChecker {
                         for ((argument, declared), checked) in
                             arguments.iter_mut().zip(declared).zip(&params)
                         {
-                            let word = super::generic_members::is_word_position(declared)
-                                || super::generic_members::crosses_word(declared, checked);
-                            if let (Argument::Written(node), true) = (argument, word) {
-                                *node = self.word_of(*node);
+                            let erased = super::generic_members::erased_member_type(
+                                declared,
+                                &class_arguments,
+                            );
+                            let converts = super::generic_members::has_erased_position(declared)
+                                || super::generic_members::crosses_form(declared, checked);
+                            if let (Argument::Written(node), true) = (argument, converts) {
+                                let node_span = self.builder.span_of(*node);
+                                *node = self.convert_to_form(*node, &erased, node_span);
                             }
-                            recorded.push(if word {
-                                super::generic_members::nullable_any()
+                            recorded.push(if converts {
+                                erased
                             } else {
                                 super::generic_members::recorded_type(declared, &class_arguments)
                             });
@@ -1631,25 +1692,30 @@ impl TypeChecker {
                     operator: None,
                     keeps: Vec::new(),
                 };
-                // A result read out of a word position is unboxed to the substituted type (D3
-                // of `generic-classes`).
-                let word_result = declared_signature.as_ref().is_some_and(|(_, declared)| {
-                    super::generic_members::is_word_position(declared)
-                        || super::generic_members::crosses_word(declared, &ret)
+                // A result read out of a word or erased function position is converted back to
+                // the substituted written type (D3 of `generic-classes`, D13 of
+                // `shared-function-values`).
+                let erased_result = declared_signature.as_ref().and_then(|(_, declared)| {
+                    if super::generic_members::has_erased_position(declared)
+                        || super::generic_members::crosses_form(declared, &ret)
+                    {
+                        let class_args = class_arguments.as_deref().unwrap_or(&[]);
+                        Some(super::generic_members::erased_member_type(
+                            declared, class_args,
+                        ))
+                    } else {
+                        None
+                    }
                 });
-                let call_type = if word_result {
-                    super::generic_members::nullable_any()
-                } else {
-                    ret.clone()
-                };
+                let call_type = erased_result.clone().unwrap_or_else(|| ret.clone());
                 let call = self.add(ExpressionKind::Call(call), call_type, span);
                 // An annotated extension gives facts about its receiver (D11 of
                 // `smart-casts`).
                 if let Some(path) = fact_path {
                     self.learn_from_fact_call(&path, call);
                 }
-                if word_result {
-                    return self.read_word(call, &ret, false, span);
+                if erased_result.is_some() {
+                    return self.read_from_form(call, &ret, false, span);
                 }
                 call
             }

@@ -117,11 +117,23 @@ fn lower_lowered_file(file: &TypedFile) -> MirFile {
     }
 }
 
+/// The cache key for a function-form adapter closure body (D13 of `shared-function-values`):
+/// one body per `(from, to, borrowing)` tuple, using written function types so distinct
+/// interfaces and classes keep their own unbox checks and descriptors.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct FunctionAdapterKey {
+    pub(crate) from: Type,
+    pub(crate) to: Type,
+    pub(crate) borrowing: bool,
+}
+
 /// The bodies of the file, reserved in order and filled when lowered, so that a closure's body
 /// follows its parent's.
 #[derive(Default)]
 pub(crate) struct BodySlots {
     slots: Vec<Option<Body>>,
+    /// File-wide cache of non-polymorphic [`BodyOwner::FunctionAdapter`] bodies.
+    pub(crate) adapters: HashMap<FunctionAdapterKey, BodyId>,
 }
 
 impl BodySlots {
@@ -412,6 +424,9 @@ pub(crate) struct Builder<'a> {
     return_block: Option<BlockId>,
     /// The number of closures lowered in this body, which names the next one (D3).
     closure_count: usize,
+    /// Per-body cache of function-form adapters inside a polymorphic generic function, where
+    /// adapters must be child `BodyOwner::Closure` bodies so `GenericRecord` includes them.
+    local_adapters: HashMap<FunctionAdapterKey, BodyId>,
     /// The number of outlined `try` bodies lowered in this body, which names the next one.
     try_count: usize,
     /// Active `try` outlining context when building a [`BodyOwner::Try`] body.
@@ -485,6 +500,7 @@ impl<'a> Builder<'a> {
             preallocated: HashMap::new(),
             return_block: None,
             closure_count: 0,
+            local_adapters: HashMap::new(),
             try_count: 0,
             try_context: None,
             move_captures: HashMap::new(),

@@ -93,7 +93,7 @@ impl Validator<'_> {
             self.storage();
         }
         self.regions();
-        if self.file.phase == MirPhase::Counted {
+        if self.file.phase == MirPhase::Counted && self.body.type_parameters.is_empty() {
             for violation in crate::counts::check_function_values(self.file, self.body) {
                 self.report(violation);
             }

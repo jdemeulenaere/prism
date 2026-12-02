@@ -643,6 +643,38 @@ impl TypeChecker {
                 };
                 let has_context = context.is_some();
                 if type_parameters.is_empty() {
+                    // Direct call of an adapted generic function value (e.g. `button.onClick(42)`):
+                    // unwrap `AdaptFunction` and invoke the underlying erased closure directly so
+                    // no adapter closure is allocated (D13 of `shared-function-values`).
+                    if param_names.is_empty() && context.is_none() {
+                        let is_fn_adapter = matches!(
+                            self.builder.kind(callee_node),
+                            ExpressionKind::Coerce {
+                                value: inner,
+                                kind: prism_typed_tree::CoercionKind::AdaptFunction { .. },
+                            } if matches!(self.ty(*inner), Type::Fn { .. })
+                        );
+                        if is_fn_adapter {
+                            if let Some((unwrapped, erased_ty)) =
+                                self.unwrap_adapt_function(callee_node)
+                            {
+                                return self.call_fn_value_in_form(
+                                    callee,
+                                    unwrapped,
+                                    Type::Fn {
+                                        is_compose,
+                                        receiver,
+                                        params,
+                                        ret,
+                                    },
+                                    erased_ty,
+                                    type_arguments,
+                                    args,
+                                    span,
+                                );
+                            }
+                        }
+                    }
                     self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
                     let checked = self.check_call_arguments(
                         &params,
@@ -783,6 +815,82 @@ impl TypeChecker {
                     span,
                 });
                 self.error_node(callee_node.into_iter().collect(), span)
+            }
+        }
+    }
+
+    /// Calls a function-typed value `callee_node` whose compiled calling form is `erased_ty`
+    /// while checking arguments and returning a result at `written_ty` (D13 of
+    /// `shared-function-values`), avoiding an intermediate adapter allocation.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn call_fn_value_in_form(
+        &mut self,
+        callee: &Expr,
+        callee_node: ExpressionId,
+        written_ty: Type,
+        erased_ty: Type,
+        type_arguments: &[prism_ast::types::Type],
+        args: &[CallArg],
+        span: Span,
+    ) -> ExpressionId {
+        let (
+            Type::Fn {
+                is_compose,
+                params: written_params,
+                ret: written_ret,
+                ..
+            },
+            Type::Fn {
+                params: erased_params,
+                ret: erased_ret,
+                ..
+            },
+        ) = (written_ty, erased_ty)
+        else {
+            return self.error_node(vec![callee_node], span);
+        };
+        if is_compose && !self.is_in_compose() {
+            let callee_name = if let ExprKind::Ident(n) = &callee.kind {
+                n.clone()
+            } else {
+                "<closure>".to_string()
+            };
+            self.report_compose_context(callee_name, span);
+        }
+        self.reject_type_arguments(&format!("'{}'", callee), type_arguments);
+        let checked = self.check_call_arguments_in_form(
+            &written_params,
+            Some(&erased_params),
+            &[],
+            &[],
+            None,
+            args,
+            span,
+        );
+        match checked {
+            Err(CheckedArguments(children)) => {
+                let mut all = vec![callee_node];
+                all.extend(children);
+                self.error_node(all, span)
+            }
+            Ok(NormalizedArguments {
+                arguments,
+                evaluation_order,
+            }) => {
+                let parameters = parameter_list(&[], &erased_params);
+                let call = self.build_call_with_context(
+                    callee_node,
+                    arguments,
+                    parameters,
+                    InlineParameters::NONE,
+                    Vec::new(),
+                    evaluation_order,
+                    is_compose,
+                    false,
+                    *erased_ret,
+                    span,
+                );
+                self.read_from_form(call, &written_ret, false, span)
             }
         }
     }

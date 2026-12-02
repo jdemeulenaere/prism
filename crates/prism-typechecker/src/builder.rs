@@ -204,9 +204,15 @@ impl BodyBuilder {
             .is_some_and(|closure| (id.0 as usize) < closure.first_local)
     }
 
-    /// Whether the body has a closure.
+    /// Whether the body has a closure or function adapter that `captures.rs` inspects.
     pub(crate) fn has_closures(&self) -> bool {
         self.opened_closures > 0
+    }
+
+    /// Notes that the body contains a function adapter so `decide_captures` inspects inline
+    /// parameter sites even when no closure literal is written in this body.
+    pub(crate) fn note_adapter(&mut self) {
+        self.opened_closures += 1;
     }
 
     /// Whether the body contains a non-builtin composable call.

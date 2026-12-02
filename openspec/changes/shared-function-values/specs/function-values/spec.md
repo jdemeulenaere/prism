@@ -72,3 +72,18 @@ A lambda that captures `this` and is written to a property of `this` MUST NOT ke
 #### Scenario: Held from outside
 - **WHEN** a function returns `Model().bump` and its caller calls the result twice
 - **THEN** both calls run, and the model is freed when the caller drops the lambda
+
+### Requirement: Function Types Over Class and Interface Type Parameters
+A generic class or interface MAY declare constructor parameters, properties, and member functions whose types are function types (or nullable, nested, or receiver function types where no type parameter is under a borrow) mentioning its own type parameters. Variance (`E4049`) MUST treat function parameters (and receivers) as contravariant (`in`) positions and return types as covariant (`out`) positions. A lambda literal written directly where an erased generic function form is expected MUST compile directly in that erased form without allocating an adapter; a direct call of an adapted generic function value MUST invoke the underlying erased function value without allocating an adapter; and any other crossing between concrete and erased function forms MUST adapt through one shared adapter body per `(from_form, to_form)` pair, preserving `null` for nullable function types and checking every unbox so heap pollution or `@UnsafeVariance` raises `ClassCastException`.
+
+#### Scenario: A generic button and mapper
+- **WHEN** `class Button<T>(val item: T, val onClick: (T) -> Unit)` and `class Mapper<A, B>(val f: (A) -> B)` are used with `Int`, `Long`, `Double`, `Float`, `Boolean`, `Char`, `String`, class, interface, `enum class`, nullable `T?`, and function type arguments using direct lambdas and direct calls under `--check-allocations`
+- **THEN** every call produces the expected output with zero leaks and zero adapter bodies emitted for direct lambdas and direct calls
+
+#### Scenario: Adapted across generic and concrete forms
+- **WHEN** a pre-existing typed function value flows into a generic class member (`(Int) -> Int` into `Mapper<Int, Int>`), a generic member's function value flows out into a typed binding (`val g: (Int) -> Int = m.f`), nullable `((T) -> R)?` values cross both directions, and heap pollution or `@UnsafeVariance` passes a wrong runtime value
+- **THEN** valid calls adapt cleanly through one shared adapter body per calling-form pair with zero leaks, `null` stays `null` without allocating an adapter, coinciding forms emit no adapter, and mismatched runtime values raise `ClassCastException`
+
+#### Scenario: Generic interfaces and overrides with function types
+- **WHEN** generic interfaces, subclasses, property overrides, joining-class thunks, anonymous `object :` expressions, `fun interface` SAM conversions, and cross-file imports use function types over class/interface type parameters under `--check-allocations`
+- **THEN** every dispatch and override executes with the expected output and zero leaks

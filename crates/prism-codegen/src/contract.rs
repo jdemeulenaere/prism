@@ -193,6 +193,9 @@ impl<'t> TypeFingerprints<'t> {
                     .collect(),
                 ret: Box::new(self.erased_function_type(ret, covariant)),
             },
+            Type::Parameter(parameter) if parameter.is_class_parameter() => {
+                Type::Nullable(Box::new(Type::Any))
+            }
             other => other.clone(),
         }
     }
@@ -461,7 +464,7 @@ impl BodyKind {
             BodyOwner::Function(_) => BodyKind::Function,
             BodyOwner::Value(_) => BodyKind::Initializer,
             BodyOwner::Default { .. } => BodyKind::Default,
-            BodyOwner::Closure { .. } => BodyKind::Closure,
+            BodyOwner::Closure { .. } | BodyOwner::FunctionAdapter { .. } => BodyKind::Closure,
             BodyOwner::Restart { .. } => BodyKind::Restart,
             BodyOwner::Try { .. } => BodyKind::Try,
         }

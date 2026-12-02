@@ -56,7 +56,9 @@ pub fn compose_file(mut file: MirFile) -> MirFile {
             // The body key a reload names the body by (D5 of `compose-hot-reload`).
             if matches!(
                 body.owner,
-                BodyOwner::Function(_) | BodyOwner::Closure { .. }
+                BodyOwner::Function(_)
+                    | BodyOwner::Closure { .. }
+                    | BodyOwner::FunctionAdapter { .. }
             ) {
                 composed.body_key = Some(keys.body(id).0);
             }
@@ -134,6 +136,10 @@ impl BodyKeys {
                 },
                 BodyOwner::Restart { function: parent } | BodyOwner::Try { parent, .. } => {
                     keys.bodies[parent.index()].clone()
+                }
+                BodyOwner::FunctionAdapter { name } => {
+                    let path = format!("{}#fn-adapter({})", file.module, name);
+                    (keys::body_key(&path), format!("adapter {}", path))
                 }
             };
             let mut regions = Vec::with_capacity(body.groups.len());

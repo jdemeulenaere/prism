@@ -1,0 +1,12 @@
+import /prism/core
+import sub
+
+public fun runTransitive(): Int {
+    var acc = 0
+    val ic = IntCallback { acc += it }
+    ic.onEvent(4)
+    val g: (Int) -> Unit = ic.onEvent
+    g(5)
+    val t = ic.transform(3) { it + 7 }
+    return acc + t
+}

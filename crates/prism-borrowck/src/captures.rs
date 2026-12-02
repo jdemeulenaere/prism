@@ -54,7 +54,9 @@ pub fn infer_capture_modes(file: &MirFile) -> CaptureModes {
         .filter(|(_, body)| {
             matches!(
                 body.owner,
-                BodyOwner::Closure { .. } | BodyOwner::Try { .. }
+                BodyOwner::Closure { .. }
+                    | BodyOwner::Try { .. }
+                    | BodyOwner::FunctionAdapter { .. }
             )
         })
         .map(|(id, _)| id)

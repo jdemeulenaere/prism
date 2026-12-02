@@ -854,14 +854,27 @@ impl TypeChecker {
         }
         self.context_candidates.extend(context_candidate);
 
-        // An override in the form of the member it overrides takes words where that member
-        // does, and binds its written parameters to them, unboxed on entry (D9 of
-        // `generic-classes`).
+        // An override in the form of the member it overrides takes words or erased function types
+        // where that member does, and binds its written parameters to them on entry (D9 of
+        // `generic-classes`, D13 of `shared-function-values`).
         let convention = match self.written_views.get(&path) {
             Some(_) => match f.receiver.as_ref().and(receiver_ty.as_ref()) {
                 Some(Type::Class { id, .. } | Type::Interface { id, .. }) => self
                     .member_function_at(id, &f.name, f.span)
-                    .map(|function| function.extension.symbol.ty()),
+                    .map(|function| function.extension.symbol.ty())
+                    .or_else(|| {
+                        let prop_name = self.accessor.as_deref()?;
+                        let super::classes::Member::Property(prop) =
+                            self.classes.get(id)?.members.get(prop_name)?
+                        else {
+                            return None;
+                        };
+                        if f.name.ends_with(prism_ast::decl::SETTER_SUFFIX) {
+                            prop.setter.as_ref().map(|e| e.symbol.ty())
+                        } else {
+                            prop.getter.as_ref().map(|e| e.symbol.ty())
+                        }
+                    }),
                 _ => None,
             },
             None => None,
@@ -870,7 +883,7 @@ impl TypeChecker {
             Some(Type::Fn { params, ret, .. }) => (Some(params.clone()), Some((**ret).clone())),
             _ => (None, None),
         };
-        let mut prologue: Vec<(String, prism_typed_tree::LocalId, Type, Span)> = Vec::new();
+        let mut prologue: Vec<(String, prism_typed_tree::LocalId, Type, Type, Span)> = Vec::new();
         // Bind parameters in local scope. A default value is checked against its parameter type
         // before the parameter is bound, so it may refer to earlier parameters only.
         let mut parameters = Vec::new();
@@ -886,15 +899,15 @@ impl TypeChecker {
                     &[p.ty.span],
                 );
             }
-            let word_parameter = conventional_params
+            let form_parameter = conventional_params
                 .as_ref()
                 .and_then(|params| params.get(index))
-                .filter(|conventional| super::generic_members::crosses_word(conventional, &p_ty))
+                .filter(|conventional| super::generic_members::crosses_form(conventional, &p_ty))
                 .cloned();
-            if let Some(word) = word_parameter {
+            if let Some(form) = form_parameter {
                 let sym = self.bind_local(
                     &format!("{}#word", p.name),
-                    word.clone(),
+                    form.clone(),
                     Mutability::Val,
                     LocalKind::Parameter,
                     p.span,
@@ -902,8 +915,8 @@ impl TypeChecker {
                 let local = Self::local_of(&sym).expect("a bound local");
                 self.builder.body_mut().parameters.push(local);
                 self.builder.body_mut().defaults.push(None);
-                prologue.push((p.name.clone(), local, p_ty.clone(), p.span));
-                parameters.push((p.name.clone(), word));
+                prologue.push((p.name.clone(), local, form.clone(), p_ty.clone(), p.span));
+                parameters.push((p.name.clone(), form));
                 continue;
             }
             // A default value is evaluated as the call's argument, so it is borrowed like one.
@@ -946,21 +959,23 @@ impl TypeChecker {
             parameters.push((p.name.clone(), p_ty));
         }
 
-        // The written parameters an override binds to its words, unboxed on entry.
+        // The written parameters an override binds to its ABI-form parameters on entry.
         let mut prologue_statements = Vec::new();
-        for (name, word, written, span) in prologue {
+        for (name, word, form_ty, written, span) in prologue {
             self.builder.use_local(word, span);
             let read = self.add(
                 prism_typed_tree::ExpressionKind::Local(word),
-                super::generic_members::nullable_any(),
+                form_ty.clone(),
                 span,
             );
             // A word of the class's own parameter is the word itself: moved out of the hidden
             // parameter, which nothing reads again, rather than shared and dropped with it.
-            let value = if super::generic_members::is_class_word(&written) {
+            let value = if super::generic_members::is_class_word(&written)
+                && form_ty == super::generic_members::nullable_any()
+            {
                 let moved = self.add(
                     prism_typed_tree::ExpressionKind::Move { place: read },
-                    super::generic_members::nullable_any(),
+                    form_ty,
                     span,
                 );
                 let kind = prism_typed_tree::ExpressionKind::Coerce {
@@ -969,7 +984,7 @@ impl TypeChecker {
                 };
                 self.add(kind, written.clone(), span)
             } else {
-                self.read_word(read, &written, true, span)
+                self.read_from_form(read, &written, true, span)
             };
             let sym = self.bind_local(&name, written, Mutability::Val, LocalKind::Let, span);
             let local = Self::local_of(&sym).expect("a bound local");
@@ -991,12 +1006,15 @@ impl TypeChecker {
         });
         let prev_ret = self.current_expected_return.take();
         self.current_expected_return = declared_ret.clone();
-        let word_return = matches!(
-            (&conventional_ret, &declared_ret),
+        let erased_return = match (&conventional_ret, &declared_ret) {
             (Some(conventional), Some(written))
-                if super::generic_members::crosses_word(conventional, written)
-        );
-        let prev_word_return = std::mem::replace(&mut self.word_return, word_return);
+                if super::generic_members::crosses_form(conventional, written) =>
+            {
+                Some(conventional.clone())
+            }
+            _ => None,
+        };
+        let prev_erased_return = std::mem::replace(&mut self.erased_return, erased_return.clone());
         let prev_unit_without_return_type = std::mem::replace(
             &mut self.unit_without_return_type,
             f.return_type.is_none() && matches!(f.body, Some(FunctionBody::Block(_))),
@@ -1031,10 +1049,14 @@ impl TypeChecker {
                     block_id
                 }
                 FunctionBody::Expr(expr) => {
-                    let value = if let Some(expected) = &declared_ret {
-                        self.check_expr_at(expr, expected, Origin::Return)
-                    } else {
-                        self.with_consuming(true, |c| c.infer_expr(expr))
+                    let value = match (&declared_ret, &erased_return) {
+                        (Some(expected), Some(erased)) => {
+                            self.check_expr_in_form(expr, expected, erased, Origin::Return)
+                        }
+                        (Some(expected), None) => {
+                            self.check_expr_at(expr, expected, Origin::Return)
+                        }
+                        (None, _) => self.with_consuming(true, |c| c.infer_expr(expr)),
                     };
 
                     if declared_ret.is_none() {
@@ -1116,11 +1138,12 @@ impl TypeChecker {
                     value
                 }
             };
-            // The prologue that unboxes the written parameters, and the result as a word.
+            // The prologue that unboxes/adapts the written parameters, and the result in ABI form.
             let mut value = value;
-            if word_return {
-                value = self.word_of(value);
-                return_type = super::generic_members::nullable_any();
+            if let Some(erased) = &erased_return {
+                let value_span = self.builder.span_of(value);
+                value = self.convert_to_form(value, erased, value_span);
+                return_type = erased.clone();
             }
             if !prologue_statements.is_empty() {
                 let ty = self.ty(value);
@@ -1135,9 +1158,11 @@ impl TypeChecker {
                 );
             }
             self.builder.body_mut().value = Some(value);
+        } else if let Some(erased) = erased_return {
+            return_type = erased;
         }
 
-        self.word_return = prev_word_return;
+        self.erased_return = prev_erased_return;
         self.current_expected_return = prev_ret;
         self.unit_without_return_type = prev_unit_without_return_type;
         self.pop_compose_context();

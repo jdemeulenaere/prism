@@ -1,0 +1,94 @@
+// expect: ok
+// run: 0
+// Generic data class (copy/componentN/==), checked property of generic function type,
+// delegated generic function property, part closure on generic class, inline fun member
+// (direct borrowing lambda + forwarding an inline parameter via borrowing adapter),
+// and polymorphic generic function returning Button<U>.
+import /prism/core
+import /prism/core/exceptions
+import /prism/core/k_property
+
+data class Action<T>(val label: String, val run: (T) -> Int)
+
+class CheckedBtn<T>(x: Int) {
+    val onClick: (T) -> Int
+    init {
+        if (x < 0) {
+            throw IllegalArgumentException("neg")
+        }
+        onClick = { _ -> x }
+    }
+}
+
+class FnBox<V>(var held: V) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): V = held
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: V) {
+        held = value
+    }
+}
+
+class DelegatedHolder<T>(initial: (T) -> Int) {
+    var cb: (T) -> Int by FnBox(initial)
+}
+
+class SelfBtn<T>(var last: T) {
+    var onClick: (T) -> Unit = { last = it }
+}
+
+class Box<T>(val value: T) {
+    inline fun apply(fn: (T) -> Unit) {
+        fn(value)
+    }
+}
+
+class Button<T>(val item: T, val onClick: (T) -> Unit) {
+    fun click() {
+        onClick(item)
+    }
+}
+
+inline fun forwardToBox(b: Box<Int>, f: (Int) -> Unit) {
+    b.apply(f)
+}
+
+fun <U : Any?> makeButton(item: U, f: (U) -> Unit): Button<U> = Button(item, f)
+
+fun testPartClosure(): Int {
+    val sb = SelfBtn(1)
+    sb.onClick(42)
+    return sb.last
+}
+
+fun main() {
+    // 1. Generic data class copy & destructuring
+    val a1 = Action<Int>("a") { it + 1 }
+    val a2 = a1.copy(label = "b")
+    val (lbl, fn) = a2
+    val r1 = fn(10)
+
+    // 2. Checked generic function property
+    val cb = CheckedBtn<Int>(7)
+    val r2 = cb.onClick(99)
+
+    // 3. Delegated generic function property
+    val dh = DelegatedHolder<Int> { it + 5 }
+    val r3 = dh.cb(4)
+    dh.cb = { it * 3 }
+    val r4 = dh.cb(4)
+
+    // 4. Part closure on generic class (must free with zero leaks!)
+    val r5 = testPartClosure()
+
+    // 5. Inline fun member on generic class: direct borrowing lambda + forwarded inline param
+    var acc = 0
+    val box = Box(20)
+    box.apply { acc += it }
+    forwardToBox(box) { acc += it * 2 }
+
+    // 6. Polymorphic generic function building Button<U>
+    var poly = 0
+    val pb = makeButton(9) { poly = it + 1 }
+    pb.click()
+
+    println("$lbl $r1 $r2 $r3 $r4 $r5 $acc $poly")
+}

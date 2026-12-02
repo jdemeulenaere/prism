@@ -1,0 +1,34 @@
+// expect: ok
+// run: 0
+// Variance in function types: `in` in params, `out` in returns, double-flipped higher-order,
+// and `@UnsafeVariance` inside a function type.
+import /prism/core
+
+class Consumer<in T>(val onClick: (T) -> Unit)
+class Producer<out T>(val make: () -> T)
+class HigherOut<out T>(val run: ((T) -> Unit) -> Unit)
+class HigherIn<in T>(val run: (() -> T) -> Unit)
+class UnsafeOut<out T>(val onClick: (@UnsafeVariance T) -> Unit)
+
+fun main() {
+    var acc = 0
+    val cAny: Consumer<Any> = Consumer { acc += (it as Int) }
+    val cInt: Consumer<Int> = cAny
+    cInt.onClick(7)
+
+    val pInt: Producer<Int> = Producer { 42 }
+    val pAny: Producer<Any> = pInt
+    val produced = pAny.make() as Int
+
+    val hOut: HigherOut<Any> = HigherOut<Int> { cb -> cb(10) }
+    var got = 0
+    hOut.run { got = it as Int }
+
+    val hIn: HigherIn<Int> = HigherIn<Any> { mk -> acc += (mk() as Int) }
+    hIn.run { 3 }
+
+    val u: UnsafeOut<Any> = UnsafeOut<String> { _ -> }
+    u.onClick("ok")
+
+    println("$acc $produced $got")
+}

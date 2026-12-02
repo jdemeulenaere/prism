@@ -1,0 +1,28 @@
+// expect: ok
+// run: 0
+// Cross-file generic class, interface, and transitive property override (main imports sub,
+// which implements lib.Callback<Int>).
+import /prism/core
+import caller
+import lib
+import sub
+
+fun main() {
+    var sum = 0
+    val b = Button(5) { sum += it }
+    b.click()
+    val f: (Int) -> Unit = { sum += it * 10 }
+    b.onClick = f
+    b.click()
+    val extracted: (Int) -> Unit = b.onClick
+    extracted(2)
+
+    val ic = IntCallback { sum += it }
+    ic.onEvent(3)
+    val t1 = ic.transform(4) { it + 1 }
+    val t2 = fireThroughInterface(ic, 6)
+    val g: (Int) -> Unit = ic.onEvent
+    g(1)
+    val t3 = runTransitive()
+    println("$sum $t1 $t2 $t3")
+}

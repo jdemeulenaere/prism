@@ -1217,6 +1217,10 @@ impl Codec for BodyOwner {
                 parent.encode(encoder);
                 index.encode(encoder);
             }
+            BodyOwner::FunctionAdapter { name } => {
+                encoder.u8(7);
+                name.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1238,6 +1242,9 @@ impl Codec for BodyOwner {
             6 => BodyOwner::Try {
                 parent: decoder.decode()?,
                 index: decoder.decode()?,
+            },
+            7 => BodyOwner::FunctionAdapter {
+                name: decoder.decode()?,
             },
             _ => return None,
         })

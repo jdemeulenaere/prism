@@ -431,9 +431,14 @@ pub struct TypeChecker {
     pub(crate) knows_generic_classes: Option<bool>,
     /// Whether the overrides of other files' classes were given their forms (task 10.1).
     pub(crate) imported_conventions_applied: bool,
-    /// Whether the body being checked returns a word in place of the written result type: an
-    /// override whose overridden member returns a type parameter (D9 of `generic-classes`).
-    pub(crate) word_return: bool,
+    /// The ABI return form of the body being checked when it differs from the written result type:
+    /// `Any?` for an override returning a type parameter (D9 of `generic-classes`) or an erased
+    /// function type for an override returning a generic function type (D13 of
+    /// `shared-function-values`).
+    pub(crate) erased_return: Option<Type>,
+    /// The ABI return form of the innermost closure being checked when compiled directly in
+    /// generic word form (D13 of `shared-function-values`), so `return@label` converts to it.
+    pub(crate) closure_erased_return: Option<Type>,
     /// The thunks each class of the file defines, checked with its members (D9 of
     /// `generic-classes`).
     pub(crate) pending_thunks: HashMap<NominalId, Vec<generic_members::PendingThunk>>,
@@ -569,7 +574,8 @@ impl TypeChecker {
             private_to_this: HashSet::new(),
             knows_generic_classes: None,
             imported_conventions_applied: false,
-            word_return: false,
+            erased_return: None,
+            closure_erased_return: None,
             pending_thunks: HashMap::new(),
             thunk_target: None,
             object_names: HashMap::new(),

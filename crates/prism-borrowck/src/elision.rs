@@ -85,9 +85,10 @@ impl Signature {
                 has_receiver: body.owner.has_receiver(),
                 has_context: body.owner.has_context(),
             },
-            BodyOwner::Closure { .. } | BodyOwner::Restart { .. } | BodyOwner::Try { .. } => {
-                Signature::FunctionValue
-            }
+            BodyOwner::Closure { .. }
+            | BodyOwner::Restart { .. }
+            | BodyOwner::Try { .. }
+            | BodyOwner::FunctionAdapter { .. } => Signature::FunctionValue,
             BodyOwner::Default { .. } => Signature::Default,
         }
     }

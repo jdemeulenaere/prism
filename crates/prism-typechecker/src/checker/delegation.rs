@@ -1576,12 +1576,12 @@ impl TypeChecker {
         let mut prologue_statements = Vec::new();
         let mut value_local: Option<LocalId> = None;
         if is_setter {
-            let word_param = conventional_param
-                .filter(|conv| super::generic_members::crosses_word(conv, &info.property_ty));
-            if let Some(word) = word_param {
+            let form_param = conventional_param
+                .filter(|conv| super::generic_members::crosses_form(conv, &info.property_ty));
+            if let Some(form) = form_param {
                 let word_sym = self.bind_local(
                     "value#word",
-                    word.clone(),
+                    form.clone(),
                     Mutability::Val,
                     LocalKind::Parameter,
                     item_span,
@@ -1589,20 +1589,14 @@ impl TypeChecker {
                 let word_local = Self::local_of(&word_sym).expect("bound word parameter");
                 self.builder.body_mut().parameters.push(word_local);
                 self.builder.body_mut().defaults.push(None);
-                parameters.push(("value".to_string(), word));
+                parameters.push(("value".to_string(), form.clone()));
 
                 self.builder.use_local(word_local, item_span);
-                let read = self.add(
-                    ExpressionKind::Local(word_local),
-                    super::generic_members::nullable_any(),
-                    item_span,
-                );
-                let unboxed = if super::generic_members::is_class_word(&info.property_ty) {
-                    let moved = self.add(
-                        ExpressionKind::Move { place: read },
-                        super::generic_members::nullable_any(),
-                        item_span,
-                    );
+                let read = self.add(ExpressionKind::Local(word_local), form.clone(), item_span);
+                let unboxed = if super::generic_members::is_class_word(&info.property_ty)
+                    && form == super::generic_members::nullable_any()
+                {
+                    let moved = self.add(ExpressionKind::Move { place: read }, form, item_span);
                     self.add(
                         ExpressionKind::Coerce {
                             value: moved,
@@ -1612,7 +1606,7 @@ impl TypeChecker {
                         item_span,
                     )
                 } else {
-                    self.read_word(read, &info.property_ty, true, item_span)
+                    self.read_from_form(read, &info.property_ty, true, item_span)
                 };
                 let val_sym = self.bind_local(
                     "value",
@@ -1648,10 +1642,10 @@ impl TypeChecker {
             }
         }
 
-        let word_return = !is_setter
-            && conventional_ret
-                .as_ref()
-                .is_some_and(|conv| super::generic_members::crosses_word(conv, &info.property_ty));
+        let erased_return = (!is_setter)
+            .then_some(conventional_ret)
+            .flatten()
+            .filter(|conv| super::generic_members::crosses_form(conv, &info.property_ty));
 
         // Build `this.<name>#delegate` (checked `PropertyPayload`, so any indirect early read or
         // write raises `UninitializedPropertyAccessException: '<name>' of <class> ...`).
@@ -1781,8 +1775,8 @@ impl TypeChecker {
                 } else {
                     call
                 };
-                if word_return {
-                    result = self.word_of(result);
+                if let Some(erased) = &erased_return {
+                    result = self.convert_to_form(result, erased, item_span);
                 }
                 result
             }
@@ -1790,8 +1784,8 @@ impl TypeChecker {
 
         let return_type = if is_setter {
             Type::Unit
-        } else if word_return {
-            super::generic_members::nullable_any()
+        } else if let Some(erased) = erased_return {
+            erased
         } else {
             info.property_ty.clone()
         };

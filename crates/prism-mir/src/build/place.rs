@@ -1022,6 +1022,9 @@ impl Builder<'_> {
                 let destination = self.destination_or_temporary(destination, ty, span);
                 self.assign(destination, Rvalue::Box(operand), span);
             }
+            CoercionKind::AdaptFunction { borrowing } => {
+                self.lower_function_adapter(destination, value, coercion_id, ty, borrowing, span);
+            }
             // The word is read in place, through a shared borrow, when the cast's type is
             // `Copy`, and consumed otherwise (D7 of `uniform-words`).
             CoercionKind::Unbox | CoercionKind::UnboxOrNull => {

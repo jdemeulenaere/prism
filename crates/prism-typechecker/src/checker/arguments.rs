@@ -166,6 +166,41 @@ impl TypeChecker {
         })
     }
 
+    /// Checks a call argument against its written parameter type `param_ty` while compiling
+    /// directly into the ABI calling form `erased_ty` when possible (D13 of
+    /// `shared-function-values`).
+    pub(super) fn check_argument_in_form(
+        &mut self,
+        expr: &Expr,
+        param_ty: &Type,
+        erased_ty: &Type,
+        origin: Origin,
+    ) -> ExpressionId {
+        if param_ty == erased_ty || *param_ty == Type::Error || *erased_ty == Type::Error {
+            return self.check_argument(expr, param_ty, origin);
+        }
+        if let Some(node) = self.take_finished(expr) {
+            return self.convert_to_form(node, erased_ty, expr.span);
+        }
+        if let Some((found, is_place)) = self.take_preinferred(expr) {
+            let reference = is_reference_parameter(param_ty);
+            let site = if reference {
+                Site::Argument { is_place }
+            } else {
+                Site::Value
+            };
+            let fitted = self.with_origin(origin, |c| {
+                c.fit(expr, found, param_ty, site, !reference && is_place)
+            });
+            return self.convert_to_form(fitted, erased_ty, expr.span);
+        }
+        if is_reference_parameter(param_ty) {
+            let node = self.check_argument(expr, param_ty, origin);
+            return self.convert_to_form(node, erased_ty, expr.span);
+        }
+        self.check_expr_in_form(expr, param_ty, erased_ty, origin)
+    }
+
     /// Checks the arguments of a call of the generic `signature`, inferring its type arguments
     /// (D8 of `generics`). Returns the normalized arguments and the type arguments.
     #[allow(clippy::too_many_arguments)]
@@ -325,7 +360,12 @@ impl TypeChecker {
     ) -> Option<ExpressionId> {
         let declared = state.params[index].clone();
         if !state.unknowns.mentions_inexact(&declared) || self.is_finished(expr) {
-            let ty = declared.substitute(&state.unknowns.partial_in(&self.types));
+            let partial = state.unknowns.partial_in(&self.types);
+            let ty = declared.substitute(&partial);
+            if super::generic_members::is_generic_function_position(&declared) {
+                let erased = super::generic_members::erased_member_type(&declared, &partial);
+                return Some(self.check_argument_in_form(expr, &ty, &erased, Origin::Argument));
+            }
             return Some(self.check_argument(expr, &ty, Origin::Argument));
         }
         if matches!(expr.kind, ExprKind::Closure { .. })
@@ -389,17 +429,22 @@ impl TypeChecker {
         span: Span,
     ) -> (Vec<Type>, Vec<(usize, ExpressionId)>) {
         let mut fitted = Vec::new();
+        let mut direct_erased_deferred: Vec<(usize, ExpressionId, &Expr, Type)> = Vec::new();
         let deferred = std::mem::take(&mut state.deferred);
         for (index, expr) in deferred {
             let declared = state.params[index].clone();
-            let node = self.check_deferred_closure(&mut state, &declared, expr);
-            state.synthesized.push(SynthesizedArgument {
-                index,
-                expr,
-                found: node,
-                site: Site::Value,
-                deferred_move: false,
-            });
+            let (node, written_erased) = self.check_deferred_closure(&mut state, &declared, expr);
+            if let Some(written_ty) = written_erased {
+                direct_erased_deferred.push((index, node, expr, written_ty));
+            } else {
+                state.synthesized.push(SynthesizedArgument {
+                    index,
+                    expr,
+                    found: node,
+                    site: Site::Value,
+                    deferred_move: false,
+                });
+            }
         }
         let (solution, unsolved, _) = state.unknowns.solve_in(&self.types);
         if let Some(unsolved) = unsolved {
@@ -487,6 +532,21 @@ impl TypeChecker {
                 }
             }
         }
+        for (index, node, expr, written_ty) in direct_erased_deferred {
+            let expected = state.params[index].substitute(&solution);
+            if written_ty != Type::Error
+                && expected != Type::Error
+                && matches!(
+                    self.coerce(&written_ty, &expected, Site::Value),
+                    super::ownership::Coercion::NoFit
+                )
+            {
+                self.with_origin(Origin::Argument, |c| {
+                    c.report_mismatch(&expected, written_ty, expr.span);
+                });
+            }
+            fitted.push((index, node));
+        }
         for argument in std::mem::take(&mut state.synthesized) {
             let expected = state.params[argument.index].substitute(&solution);
             let node = self.with_origin(Origin::Argument, |c| {
@@ -506,13 +566,15 @@ impl TypeChecker {
     /// Checks the closure `expr`, passed for a parameter of declared type `declared`, after the
     /// other arguments (D8 of `generics`, step 6): its parameters take their solved types, and a
     /// return type mentioning an unknown without an exact solution is inferred from the body,
-    /// giving it a lower bound.
+    /// giving it a lower bound. When `declared` is a generic-class function position (D13 of
+    /// `shared-function-values`), compiles the lambda directly in its erased calling form and
+    /// returns `Some(written_fn_type)` alongside the erased node.
     fn check_deferred_closure(
         &mut self,
         state: &mut GenericArguments,
         declared: &Type,
         expr: &Expr,
-    ) -> ExpressionId {
+    ) -> (ExpressionId, Option<Type>) {
         let (is_compose, receiver, params, ret) =
             closure_signature(declared).expect("deferred closures have a function type");
         let ExprKind::Closure {
@@ -532,10 +594,10 @@ impl TypeChecker {
                 ),
                 span: expr.span,
             });
-            return self.error_node(Vec::new(), expr.span);
+            return (self.error_node(Vec::new(), expr.span), None);
         }
         let partial = state.unknowns.partial_in(&self.types);
-        let params: Vec<Type> = params.iter().map(|p| p.substitute(&partial)).collect();
+        let substituted_params: Vec<Type> = params.iter().map(|p| p.substitute(&partial)).collect();
         let infer_return = state.unknowns.mentions_inexact(&ret);
         let expected_return = (!infer_return).then(|| ret.substitute(&partial));
         let closure_return = match &expected_return {
@@ -545,6 +607,80 @@ impl TypeChecker {
             None if matches!(ret, Type::Parameter(_)) => ClosureReturn::InferredReferent,
             None => ClosureReturn::Inferred,
         };
+        if super::generic_members::is_generic_function_position(declared) {
+            let nullable = matches!(declared, Type::Nullable(_));
+            let erased_params: Vec<Type> = params
+                .iter()
+                .map(|p| super::generic_members::erased_member_type(p, &partial))
+                .collect();
+            let erased_ret = super::generic_members::has_erased_position(&ret)
+                .then(|| super::generic_members::erased_member_type(&ret, &partial));
+            let (node, written_ret) = self.counted(expr, |c| {
+                if expr.is_composable_lambda() && !is_compose {
+                    let (closure, written_ret) = c.check_closure_with_form(
+                        written,
+                        arrow.is_some(),
+                        body,
+                        true,
+                        receiver,
+                        &substituted_params,
+                        closure_return,
+                        None,
+                        None,
+                        expr.span,
+                    );
+                    let found = c.ty(closure);
+                    let expected_fn = Type::Fn {
+                        is_compose,
+                        receiver,
+                        params: substituted_params.clone(),
+                        ret: Box::new(
+                            expected_return
+                                .clone()
+                                .unwrap_or_else(|| written_ret.clone()),
+                        ),
+                    };
+                    c.with_origin(Origin::Argument, |c| {
+                        c.report_mismatch(&expected_fn, found, expr.span);
+                    });
+                    return (c.wrap_error(closure), Type::Error);
+                }
+                let (closure, written_ret) = c.check_closure_with_form(
+                    written,
+                    arrow.is_some(),
+                    body,
+                    is_compose,
+                    receiver,
+                    &substituted_params,
+                    closure_return,
+                    Some(&erased_params),
+                    erased_ret.as_ref(),
+                    expr.span,
+                );
+                let node = if nullable && c.ty(closure) != Type::Error {
+                    let target = c.ty(closure).nullable();
+                    c.coerce_to(closure, &target)
+                } else {
+                    closure
+                };
+                (node, written_ret)
+            });
+            if infer_return && written_ret != Type::Error {
+                let found = self.supertype_found_for_pattern(&ret, &written_ret);
+                state.unknowns.match_lower(&ret, &found, expr.span);
+            }
+            let written_fn_ty = if written_ret == Type::Error {
+                Type::Error
+            } else {
+                Type::Fn {
+                    is_compose,
+                    receiver,
+                    params: substituted_params,
+                    ret: Box::new(written_ret),
+                }
+            };
+            return (node, Some(written_fn_ty));
+        }
         let node = self.counted(expr, |c| {
             c.check_closure(
                 written,
@@ -552,7 +688,7 @@ impl TypeChecker {
                 body,
                 is_compose,
                 receiver,
-                &params,
+                &substituted_params,
                 closure_return,
                 expr.span,
             )
@@ -565,7 +701,7 @@ impl TypeChecker {
                 state.unknowns.match_lower(&ret, &found, expr.span);
             }
         }
-        node
+        (node, None)
     }
 
     /// Checks the arguments of a call against the parameters of a function, positional, named
@@ -584,12 +720,35 @@ impl TypeChecker {
         args: &[CallArg],
         span: Span,
     ) -> Result<NormalizedArguments, CheckedArguments> {
+        self.check_call_arguments_in_form(params, None, param_names, defaults, vararg, args, span)
+    }
+
+    /// [`Self::check_call_arguments`], optionally compiling arguments directly into their erased
+    /// ABI calling forms `erased_params` (D13 of `shared-function-values`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_call_arguments_in_form(
+        &mut self,
+        params: &[Type],
+        erased_params: Option<&[Type]>,
+        param_names: &[String],
+        defaults: &[Option<prism_ast::DefaultInputs>],
+        vararg: Option<usize>,
+        args: &[CallArg],
+        span: Span,
+    ) -> Result<NormalizedArguments, CheckedArguments> {
         let plan = self.plan_vararg(vararg, param_names, args, span)?;
         let expanded = spread_parameters(
             plan,
             vararg,
             plan.expand(params, |list| vararg_element(list).clone()),
         );
+        let expanded_erased = erased_params.map(|erased| {
+            spread_parameters(
+                plan,
+                vararg,
+                plan.expand(erased, |list| vararg_element(list).clone()),
+            )
+        });
         let names = plan.expand(param_names, Clone::clone);
         let defaults = plan.expand(defaults, |_| None);
         let normalized = self.check_call_arguments_with(
@@ -600,7 +759,16 @@ impl TypeChecker {
             args,
             span,
             &mut |checker, index, value| {
-                Some(checker.check_argument(value, &expanded[index], Origin::Argument))
+                if let Some(erased) = expanded_erased.as_ref().and_then(|e| e.get(index)) {
+                    Some(checker.check_argument_in_form(
+                        value,
+                        &expanded[index],
+                        erased,
+                        Origin::Argument,
+                    ))
+                } else {
+                    Some(checker.check_argument(value, &expanded[index], Origin::Argument))
+                }
             },
         )?;
         Ok(match plan {

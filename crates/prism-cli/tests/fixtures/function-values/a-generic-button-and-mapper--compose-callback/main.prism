@@ -1,0 +1,40 @@
+// expect: ok
+// run: 0
+// events: events.txt
+// Compose `@Composable` passing `(T) -> Unit` callbacks through a generic `Picker<T>`.
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+import /prism/core
+
+class Picker<T>(val label: String, val value: T, val onSelect: (T) -> Unit) {
+    fun pick() {
+        onSelect(value)
+    }
+}
+
+@Composable
+fun PickerButton(picker: Picker<Int>) {
+    Button(onClick = { picker.pick() }) {
+        Text(picker.label)
+    }
+}
+
+@Composable
+fun Screen() {
+    val total = remember { mutableStateOf(0) }
+    println("total=${total.value}")
+    val p1 = Picker("add5", 5) { total.value += it }
+    val p2 = Picker("add10", 10) { total.value += it }
+    Column {
+        PickerButton(p1)
+        PickerButton(p2)
+    }
+}
+
+fun main() {
+    runApp(width = 400, height = 300) { Screen() }
+}

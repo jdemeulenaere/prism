@@ -323,7 +323,10 @@ impl Returns<'_> {
     }
 
     fn is_closure(&self) -> bool {
-        matches!(self.body.owner, BodyOwner::Closure { .. })
+        matches!(
+            self.body.owner,
+            BodyOwner::Closure { .. } | BodyOwner::FunctionAdapter { .. }
+        )
     }
 
     /// Whether `local` is a capture local that the closure owns.
@@ -461,7 +464,8 @@ impl Returns<'_> {
             BodyOwner::Function(_)
             | BodyOwner::Closure { .. }
             | BodyOwner::Restart { .. }
-            | BodyOwner::Try { .. } => "returned here",
+            | BodyOwner::Try { .. }
+            | BodyOwner::FunctionAdapter { .. } => "returned here",
             BodyOwner::Value(_) => "assigned to a top-level value here",
             BodyOwner::Default { .. } => "returned as a default value here",
         };

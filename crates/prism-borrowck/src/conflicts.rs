@@ -630,7 +630,10 @@ impl Checker<'_, '_> {
                         format!(
                             "'{}' is dropped when the {} returns, while still borrowed",
                             name,
-                            if matches!(self.body.owner, BodyOwner::Closure { .. }) {
+                            if matches!(
+                                self.body.owner,
+                                BodyOwner::Closure { .. } | BodyOwner::FunctionAdapter { .. }
+                            ) {
                                 "closure"
                             } else {
                                 "function"

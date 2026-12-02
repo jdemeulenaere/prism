@@ -1,0 +1,21 @@
+// expect: ok
+// run: 101
+// Heap pollution passing a tagged Int into an adapted `(String) -> Unit` raises ClassCastException
+// cleanly with zero leaks rather than dereferencing an integer as a String pointer.
+import /prism/core
+
+class Button<T>(var item: T, val onClick: (T) -> Unit) {
+    fun click() {
+        onClick(item)
+    }
+}
+
+fun main() {
+    val f: (String) -> Unit = { s -> println(s.length) }
+    val b = Button<String>("hi", f)
+    b.click()
+    val any: Any = b
+    val polluted = any as Button<Int>
+    polluted.item = 42
+    b.click()
+}

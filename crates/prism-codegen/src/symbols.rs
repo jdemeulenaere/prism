@@ -144,6 +144,7 @@ pub fn symbol_of(body: &Body, file: &MirFile) -> String {
         BodyOwner::Try { parent, index } => {
             format!("{}#try{}", symbol_of(&file.bodies[*parent], file), index)
         }
+        BodyOwner::FunctionAdapter { name } => format!("{}#fn-adapter({})", file.module, name),
     }
 }
 

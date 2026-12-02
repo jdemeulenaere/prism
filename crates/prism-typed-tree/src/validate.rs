@@ -759,6 +759,44 @@ impl Validator<'_> {
                             }
                         }
                     }
+                    CoercionKind::AdaptFunction { .. } => {
+                        if self.error_free {
+                            fn unwrap_nullable(t: &Type) -> (&Type, bool) {
+                                match t {
+                                    Type::Nullable(inner) => (inner.as_ref(), true),
+                                    other => (other, false),
+                                }
+                            }
+                            let valid = value_ty.as_ref().is_some_and(|from| {
+                                let (from_fn, from_null) = unwrap_nullable(from);
+                                let (to_fn, to_null) = unwrap_nullable(&ty);
+                                from_null == to_null
+                                    && matches!(
+                                        (from_fn, to_fn),
+                                        (
+                                            Type::Fn {
+                                                is_compose: fc,
+                                                params: fp,
+                                                ..
+                                            },
+                                            Type::Fn {
+                                                is_compose: tc,
+                                                params: tp,
+                                                ..
+                                            }
+                                        ) if fc == tc && fp.len() == tp.len()
+                                    )
+                            });
+                            if !valid {
+                                self.report(format!(
+                                    "coercion {} adapts {} to {}",
+                                    id.0,
+                                    value_ty.map_or_else(|| "?".to_string(), |t| t.to_string()),
+                                    ty
+                                ));
+                            }
+                        }
+                    }
                     // An unbox reads a word: in place when its result is `Copy`, consumed
                     // otherwise (D7 of `uniform-words`).
                     CoercionKind::Unbox | CoercionKind::UnboxOrNull => {

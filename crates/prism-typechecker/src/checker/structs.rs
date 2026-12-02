@@ -995,9 +995,9 @@ impl TypeChecker {
                     .and_then(|property| property.ty.clone());
                 match (arguments, declared) {
                     (Some(arguments), Some(declared))
-                        if super::generic_members::is_word_position(&declared) =>
+                        if super::generic_members::has_erased_position(&declared) =>
                     {
-                        self.read_word(
+                        self.read_from_form(
                             place,
                             &declared.substitute_projected(&arguments, true),
                             true,

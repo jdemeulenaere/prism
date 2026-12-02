@@ -1,0 +1,7 @@
+// expect: E4049
+// Function parameters are contravariant (in) and return types are covariant (out).
+class OutInParam<out T>(val onClick: (T) -> Unit)
+class InInReturn<in T>(val make: () -> T)
+class InInHigher<in T>(val run: ((T) -> Unit) -> Unit)
+class OutInHigher<out T>(val run: (() -> T) -> Unit)
+class OutInVar<out T>(var make: () -> T)

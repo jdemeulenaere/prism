@@ -1,0 +1,2 @@
+click "add5"
+click "add10"

@@ -47,6 +47,10 @@ struct Graph<'a> {
     /// Closure expressions written directly as the argument of an inline parameter
     /// (`shared-function-values` D5): the only closures that borrow their captures.
     borrowing_closures: HashSet<ExpressionId>,
+    /// Non-nullable `CoercionKind::AdaptFunction` expressions written directly as the argument of
+    /// an inline parameter (D13 of `shared-function-values`): lowered as borrowing adapters so an
+    /// inline parameter can be forwarded across a generic boundary without heap allocation.
+    borrowing_adapters: HashSet<ExpressionId>,
     /// Closure expressions written directly to a function-typed property of a class `this`,
     /// mapped to that `this` binding (`shared-function-values` D11 / D-024): any non-borrowing
     /// closure among these that captures that `this` by share becomes a part closure with `this`
@@ -106,13 +110,22 @@ struct PathEntry {
 /// owning closure's reason in the body, and returns the `E4028` and `E4037` errors. The checker
 /// calls it only for bodies with closures.
 pub(crate) fn decide_captures(body: &mut Body, types: &TypeTable) -> Vec<TypeError> {
-    let (decisions, cells) = {
+    let (decisions, cells, borrowing_adapters) = {
         let mut graph = Graph::new(body, types);
         graph.walk_body();
         graph.decide()
     };
     for local in cells {
         body.locals[local].is_cell = true;
+    }
+    for adapter in borrowing_adapters {
+        if let ExpressionKind::Coerce {
+            kind: CoercionKind::AdaptFunction { borrowing },
+            ..
+        } = &mut body.expressions[adapter].kind
+        {
+            *borrowing = true;
+        }
     }
     let mut errors = Vec::new();
     for decision in decisions {
@@ -174,6 +187,7 @@ impl<'a> Graph<'a> {
             closure_stack: Vec::new(),
             in_default: false,
             borrowing_closures: HashSet::new(),
+            borrowing_adapters: HashSet::new(),
             part_closures: HashMap::new(),
             writes: HashSet::new(),
             written_locals: HashSet::new(),
@@ -725,13 +739,20 @@ impl<'a> Graph<'a> {
                     };
                     // D5 of `shared-function-values`: a lambda written directly as the argument
                     // of an inline parameter borrows its captures; every other lambda owns them.
+                    // A non-nullable `AdaptFunction` in an inline slot is a borrowing adapter (D13).
                     if call.is_inline_parameter(index) {
                         let direct = self.direct_inline_closure(*value);
-                        if matches!(
-                            self.body.expressions[direct].kind,
-                            ExpressionKind::Closure { .. }
-                        ) {
-                            self.borrowing_closures.insert(direct);
+                        match self.body.expressions[direct].kind {
+                            ExpressionKind::Closure { .. } => {
+                                self.borrowing_closures.insert(direct);
+                            }
+                            ExpressionKind::Coerce {
+                                kind: CoercionKind::AdaptFunction { .. },
+                                ..
+                            } if !matches!(self.body.expressions[direct].ty, Type::Nullable(_)) => {
+                                self.borrowing_adapters.insert(direct);
+                            }
+                            _ => {}
                         }
                     }
                     self.expression(*value);
@@ -882,7 +903,7 @@ impl<'a> Graph<'a> {
 
     // --- Deciding
 
-    fn decide(mut self) -> (Vec<Decision>, HashSet<LocalId>) {
+    fn decide(mut self) -> (Vec<Decision>, HashSet<LocalId>, HashSet<ExpressionId>) {
         // Each closure's captures, innermost first, so that a closure's paths include its
         // children's (D5 of `path-captures`): a closure's decided paths go to its parent's
         // pending ones.
@@ -1022,7 +1043,7 @@ impl<'a> Graph<'a> {
                 });
             }
         }
-        (decisions, cells)
+        (decisions, cells, self.borrowing_adapters)
     }
 
     /// Decides how closure `index`, which owns the binding `local_id`, takes the paths `group`

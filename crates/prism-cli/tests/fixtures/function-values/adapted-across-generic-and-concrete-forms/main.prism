@@ -1,0 +1,92 @@
+// expect: ok
+// run: 0
+// Adapter closures in both directions (typed <-> erased), nullable ((T) -> R)? preserving null,
+// coinciding forms (zero adapter), nested ((T) -> Int) -> Int, receiver Scope.(T) -> Unit,
+// and runtime type tests on extracted typed functions.
+import /prism/collections/list_of
+import /prism/core
+
+class Scope(val prefix: String)
+
+open class Base<T>(var onClick: (T) -> Unit)
+class GenericSub<T>(f: (T) -> Unit) : Base<T>(f)
+
+class Mapper<A, B>(var f: (A) -> B) {
+    fun apply(x: A, g: (A) -> B): B = g(x)
+}
+
+class OptButton<T>(var onClick: ((T) -> Int)?) {
+    fun fire(x: T): Int = onClick?.invoke(x) ?: -1
+}
+
+class Higher<T>(val run: ((T) -> Int) -> Int)
+
+class Scoped<T>(val action: Scope.(T) -> String)
+
+class UnitAction<T>(val run: () -> Unit)
+
+fun runInt(h: (Int) -> Int): Int = h(10)
+
+fun main() {
+    // 1. Typed -> Generic -> Typed (Int, String, Long, Double, Boolean, Char, nullable Int?)
+    val fInt: (Int) -> Int = { it + 1 }
+    val mInt = Mapper<Int, Int>(fInt)
+    val gInt: (Int) -> Int = mInt.f
+    val r1 = gInt(5) + runInt(mInt.f) + mInt.apply(20, fInt)
+    mInt.f = { it * 2 }
+    val r2 = mInt.f(6)
+
+    // Pre-existing String function adapted both ways, checked via `is` and `listOf`.
+    var lastStr = ""
+    val fStr: (String) -> Unit = { s -> lastStr = s }
+    val bStr = GenericSub<String>(fStr)
+    val gStr: (String) -> Unit = bStr.onClick
+    val isStrFn = (gStr as Any) is (String) -> Unit
+    val fnList = listOf(gStr)
+    fnList[0]("hello")
+
+    // Nullable ((T) -> R)?: null stays null; non-null adapts both ways; direct ?.invoke works.
+    val optNull = OptButton<Int>(null)
+    val outNull: ((Int) -> Int)? = optNull.onClick
+    val rNull = optNull.fire(5)
+    val optDirect = OptButton<Int> { it + 10 }
+    val rDirect = optDirect.onClick?.invoke(4) ?: 0
+    val fOpt: ((Int) -> Int)? = fInt
+    val optAdapted = OptButton<Int>(fOpt)
+    val outAdapted: ((Int) -> Int)? = optAdapted.onClick
+    val rAdapted = (outAdapted?.invoke(7) ?: 0) + optAdapted.fire(8)
+
+    // Coinciding forms: () -> Unit and (Any?) -> Unit.
+    var pinged = 0
+    val fUnit: () -> Unit = { pinged += 1 }
+    val ua = UnitAction<Int>(fUnit)
+    val gUnit: () -> Unit = ua.run
+    gUnit()
+    val fAny: (Any?) -> Unit = { x -> pinged += (x as Int) }
+    val bAny = Base<Any?>(fAny)
+    bAny.onClick(4)
+
+    // Nested ((T) -> Int) -> Int: direct lambda and adapted pre-existing function.
+    val hDirect = Higher<Int> { cb -> cb(3) + cb(4) }
+    val rH1 = hDirect.run { it * 10 }
+    val hTyped: ((Int) -> Int) -> Int = { cb -> cb(5) }
+    val hAdapted = Higher<Int>(hTyped)
+    val hOut: ((Int) -> Int) -> Int = hAdapted.run
+    val rH2 = hOut { it + 2 }
+
+    // Receiver Scope.(T) -> String: direct lambda and adapted pre-existing function.
+    val scope = Scope("S")
+    val scDirect = Scoped<Int> { n -> "$prefix:$n" }
+    val s1 = scDirect.action(scope, 9)
+    val fScoped: Scope.(Int) -> String = { n -> "$prefix#${n + 1}" }
+    val scAdapted = Scoped<Int>(fScoped)
+    val gScoped: Scope.(Int) -> String = scAdapted.action
+    val s2 = gScoped(scope, 9)
+
+    // Equality, hashCode, toString on adapted closures.
+    val eqSame = gInt == gInt
+    val hashOk = gInt.hashCode() == gInt.hashCode()
+    val textOk = gInt.toString().length > 0
+
+    println("$r1 $r2 $lastStr $isStrFn ${outNull == null} $rNull $rDirect $rAdapted $pinged $rH1 $rH2 $s1 $s2 $eqSame $hashOk $textOk")
+}

@@ -270,7 +270,7 @@ impl<M: Module> BodyLowering<'_, '_, M> {
     /// runtime's of a box, and null for a type tested without one.
     fn tested_descriptor(&mut self, ty: &Type) -> Result<Value, BackendError> {
         let pointer = self.pointer();
-        if self.hierarchy_target(ty).is_some() {
+        if *ty == Type::Nothing || self.hierarchy_target(ty).is_some() {
             return Ok(self.builder.ins().iconst(pointer, 0));
         }
         match (self.word_form(ty)?, ty) {
@@ -401,38 +401,47 @@ impl<M: Module> BodyLowering<'_, '_, M> {
         }
         // `null`, for a nullable type: the word 0 passes as it.
         let null = nullable.then(|| self.builder.create_block());
-        if let Some(null) = null {
-            let test = self.builder.create_block();
-            self.builder.ins().brif(word, test, &[], null, &[]);
-            self.builder.switch_to_block(test);
-        }
-        let object = self.is_class_object(operand);
-        self.checked_word(word, &target, object, pass, fail)?;
-
-        self.builder.switch_to_block(pass);
-        // A word read in place into a value that is not `Copy` takes a reference to what it
-        // holds (D3 of `generic-classes`): an instance at a shared type argument.
-        if !consumed && !self.types().is_copy(&target) {
-            self.retain_word(word)?;
-        }
-        let contents = self.word_contents(word, &target)?;
-        match (address, machine) {
-            (Some(address), _) => {
-                // The tag byte, then the payload, at the offset its layout gives.
-                let layout = self.layout(&ty)?;
-                let Shape::Nullable { payload } = &layout.shape else {
-                    return Err(BackendError::new(format!("an unbox into {}", ty)));
-                };
-                let offset = payload.offset as i32;
-                let one = self.builder.ins().iconst(types::I8, 1);
-                self.builder.ins().store(aligned(), one, address, 0);
-                self.builder
-                    .ins()
-                    .store(aligned(), contents, address, offset);
-                self.builder.ins().jump(done, &[]);
+        if target == Type::Nothing {
+            // `Nothing` has no non-null values: `Nothing?` accepts only the null word 0.
+            if let Some(null) = null {
+                self.builder.ins().brif(word, fail, &[], null, &[]);
+            } else {
+                self.builder.ins().jump(fail, &[]);
             }
-            (None, _) => {
-                self.builder.ins().jump(done, &[contents.into()]);
+        } else {
+            if let Some(null) = null {
+                let test = self.builder.create_block();
+                self.builder.ins().brif(word, test, &[], null, &[]);
+                self.builder.switch_to_block(test);
+            }
+            let object = self.is_class_object(operand);
+            self.checked_word(word, &target, object, pass, fail)?;
+
+            self.builder.switch_to_block(pass);
+            // A word read in place into a value that is not `Copy` takes a reference to what it
+            // holds (D3 of `generic-classes`): an instance at a shared type argument.
+            if !consumed && !self.types().is_copy(&target) {
+                self.retain_word(word)?;
+            }
+            let contents = self.word_contents(word, &target)?;
+            match (address, machine) {
+                (Some(address), _) => {
+                    // The tag byte, then the payload, at the offset its layout gives.
+                    let layout = self.layout(&ty)?;
+                    let Shape::Nullable { payload } = &layout.shape else {
+                        return Err(BackendError::new(format!("an unbox into {}", ty)));
+                    };
+                    let offset = payload.offset as i32;
+                    let one = self.builder.ins().iconst(types::I8, 1);
+                    self.builder.ins().store(aligned(), one, address, 0);
+                    self.builder
+                        .ins()
+                        .store(aligned(), contents, address, offset);
+                    self.builder.ins().jump(done, &[]);
+                }
+                (None, _) => {
+                    self.builder.ins().jump(done, &[contents.into()]);
+                }
             }
         }
 

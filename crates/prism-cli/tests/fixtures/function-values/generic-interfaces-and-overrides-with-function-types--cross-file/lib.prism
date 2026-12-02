@@ -1,0 +1,10 @@
+public class Button<T>(public val item: T, public var onClick: (T) -> Unit) {
+    public fun click() {
+        onClick(item)
+    }
+}
+
+public interface Callback<T> {
+    public val onEvent: (T) -> Unit
+    public fun transform(x: T, fn: (T) -> T): T
+}

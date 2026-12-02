@@ -134,13 +134,28 @@ pub enum BodyOwner {
     /// nothing of type `(Int) -> Unit` that reads the kept arguments and calls the composable
     /// with the force bit (D10 of `compose-transform`).
     Restart { function: BodyId },
+    /// A file-level function-form adapter closure shared by all conversions between one
+    /// `(from_form, to_form)` pair in the unit (D13 of `shared-function-values`). `name` is the
+    /// deterministic canonical key of the pair.
+    FunctionAdapter { name: String },
 }
 
 impl BodyOwner {
     /// Whether the body's code is a closure's, called through a function value with its
-    /// environment: a closure or a restart function.
+    /// environment: a closure, a restart function, or a function-form adapter.
     pub fn is_closure(&self) -> bool {
-        matches!(self, BodyOwner::Closure { .. } | BodyOwner::Restart { .. })
+        matches!(
+            self,
+            BodyOwner::Closure { .. }
+                | BodyOwner::Restart { .. }
+                | BodyOwner::FunctionAdapter { .. }
+        )
+    }
+
+    /// Whether the body is a shared function-form adapter closure (D13 of
+    /// `shared-function-values`).
+    pub fn is_function_adapter(&self) -> bool {
+        matches!(self, BodyOwner::FunctionAdapter { .. })
     }
 
     /// Whether the body's code is an outlined `try` body, called through a protected call.

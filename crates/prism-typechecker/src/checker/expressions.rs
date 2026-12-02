@@ -73,6 +73,178 @@ impl TypeChecker {
         })
     }
 
+    /// Checks `expr` against its written type `written` while compiling it directly into the
+    /// ABI calling form `erased` when possible (D13 of `shared-function-values`): a direct
+    /// lambda compiles directly in `erased` form with zero adapter allocation, `null` takes the
+    /// nullable erased type directly, and an `if`/`else` checks both branches in `erased` form;
+    /// any other expression is checked against `written` and converted via
+    /// [`TypeChecker::convert_to_form`].
+    pub(super) fn check_expr_in_form(
+        &mut self,
+        expr: &Expr,
+        written: &Type,
+        erased: &Type,
+        origin: Origin,
+    ) -> ExpressionId {
+        if written == erased || *written == Type::Error || *erased == Type::Error {
+            return self.check_expr_at(expr, written, origin);
+        }
+        if super::generic_members::same_calling_form(written, erased) {
+            let node = self.check_expr_at(expr, written, origin);
+            return self.convert_to_form(node, erased, expr.span);
+        }
+        let consuming = origin != Origin::Value || self.consuming;
+        if let ExprKind::Closure {
+            params,
+            arrow,
+            body,
+        } = &expr.kind
+        {
+            let (w_fn, w_null) = match written {
+                Type::Nullable(inner) => (inner.as_ref(), true),
+                other => (other, false),
+            };
+            let (e_fn, e_null) = match erased {
+                Type::Nullable(inner) => (inner.as_ref(), true),
+                other => (other, false),
+            };
+            if w_null == e_null {
+                if let (
+                    Type::Fn {
+                        is_compose: w_compose,
+                        receiver: w_receiver,
+                        params: w_params,
+                        ret: w_ret,
+                    },
+                    Type::Fn {
+                        params: e_params,
+                        ret: e_ret,
+                        ..
+                    },
+                ) = (w_fn, e_fn)
+                {
+                    return self.with_origin(origin, |c| {
+                        let prev = std::mem::replace(&mut c.parent_consuming, consuming);
+                        c.consuming = false;
+                        let result = c.counted(expr, |c| {
+                            if expr.is_composable_lambda() && !*w_compose {
+                                let (closure, _) = c.check_closure_with_form(
+                                    params,
+                                    arrow.is_some(),
+                                    body,
+                                    true,
+                                    *w_receiver,
+                                    w_params,
+                                    ClosureReturn::Expected(w_ret),
+                                    None,
+                                    None,
+                                    expr.span,
+                                );
+                                let found = c.ty(closure);
+                                c.report_mismatch(written, found, expr.span);
+                                return c.wrap_error(closure);
+                            }
+                            let (closure, _) = c.check_closure_with_form(
+                                params,
+                                arrow.is_some(),
+                                body,
+                                *w_compose,
+                                *w_receiver,
+                                w_params,
+                                ClosureReturn::Expected(w_ret),
+                                Some(e_params),
+                                Some(e_ret),
+                                expr.span,
+                            );
+                            if w_null {
+                                c.coerce_to(closure, erased)
+                            } else {
+                                closure
+                            }
+                        });
+                        c.parent_consuming = prev;
+                        result
+                    });
+                }
+            }
+        }
+        if matches!(expr.kind, ExprKind::Literal(Literal::Null))
+            && matches!(written, Type::Nullable(_))
+            && matches!(erased, Type::Nullable(_))
+        {
+            return self.check_expr_at(expr, erased, origin);
+        }
+        if let ExprKind::If {
+            cond,
+            then_branch,
+            else_branch: Some(else_b),
+        } = &expr.kind
+        {
+            return self.with_origin(origin, |c| {
+                let prev = std::mem::replace(&mut c.parent_consuming, consuming);
+                c.consuming = false;
+                let result = c.counted(expr, |c| {
+                    let condition = c.check_operand(cond, &Type::Bool);
+                    let (then_id, else_id) = c.in_branches(
+                        condition,
+                        |c| {
+                            c.with_consuming(consuming, |c| {
+                                c.check_expr_in_form(then_branch, written, erased, origin)
+                            })
+                        },
+                        |c| {
+                            Some(c.with_consuming(consuming, |c| {
+                                c.check_expr_in_form(else_b, written, erased, origin)
+                            }))
+                        },
+                    );
+                    c.add(
+                        ExpressionKind::If {
+                            condition,
+                            then_branch: then_id,
+                            else_branch: else_id,
+                        },
+                        erased.clone(),
+                        expr.span,
+                    )
+                });
+                c.parent_consuming = prev;
+                result
+            });
+        }
+        if let ExprKind::Block(block) = &expr.kind {
+            if block.statements.is_empty() {
+                if let Some(tail) = &block.tail {
+                    return self.with_origin(origin, |c| {
+                        let prev = std::mem::replace(&mut c.parent_consuming, consuming);
+                        c.consuming = false;
+                        let result = c.counted(expr, |c| {
+                            c.env.enter_scope();
+                            let tail_id = c.with_consuming(consuming, |c| {
+                                c.check_expr_in_form(tail, written, erased, origin)
+                            });
+                            c.env.exit_scope();
+                            let ty = c.ty(tail_id);
+                            c.add(
+                                ExpressionKind::Block {
+                                    statements: Vec::new(),
+                                    tail: Some(tail_id),
+                                    close_brace: block.close_brace,
+                                },
+                                ty,
+                                expr.span,
+                            )
+                        });
+                        c.parent_consuming = prev;
+                        result
+                    });
+                }
+            }
+        }
+        let node = self.check_expr_at(expr, written, origin);
+        self.convert_to_form(node, erased, expr.span)
+    }
+
     /// Whether `expr` is a place, which a borrow refers to where it lives: a variable (local,
     /// parameter or top-level `val`) or a `.` field access from any root. Anything else (a
     /// literal, call, safe navigation, branch, block, `?:` or a string's character `s[i]`, which
@@ -735,11 +907,20 @@ impl TypeChecker {
                     });
                 }
                 let expected = self.current_expected_return.clone();
+                let active_erased = if targets_innermost_lambda {
+                    self.closure_erased_return.clone()
+                } else if !self.builder.in_closure() {
+                    self.erased_return.clone()
+                } else {
+                    None
+                };
                 let mut inferred_referent_ty = None;
                 let value = if let Some(e) = opt_expr {
                     Some(if let Some(exp) = &expected {
                         if self.unit_without_return_type && !self.builder.in_closure() {
                             self.check_return_from_unit_body(e)
+                        } else if let Some(erased) = &active_erased {
+                            self.check_expr_in_form(e, exp, erased, Origin::Return)
                         } else {
                             self.check_expr_at(e, exp, Origin::Return)
                         }
@@ -768,14 +949,6 @@ impl TypeChecker {
                         }
                     }
                     None
-                };
-                // An override returning a word where its written result is typed (D9 of
-                // `generic-classes`).
-                let value = match value {
-                    Some(value) if self.word_return && !self.builder.in_closure() => {
-                        Some(self.word_of(value))
-                    }
-                    other => other,
                 };
                 let ret_id = self.add(ExpressionKind::Return { value }, Type::Nothing, expr.span);
                 if targets_innermost_lambda && expected.is_none() {
@@ -853,7 +1026,8 @@ impl TypeChecker {
                 // A lambda is composable by its expected type, and without one only when it is
                 // marked `@Composable` (D6 of `kotlin-spellings`).
                 let is_compose = expr.is_composable_lambda();
-                let prev = self.enter_closure(is_compose, None, false, Some(missing), expr.span);
+                let prev =
+                    self.enter_closure(is_compose, None, None, false, Some(missing), expr.span);
 
                 // Without an expected function type, only a parameter that writes its type has
                 // one (D11 of `overloads`); nothing gives the others a type (D6 of

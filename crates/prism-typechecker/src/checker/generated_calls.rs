@@ -203,12 +203,25 @@ impl TypeChecker {
                     let checked = &call.checked[index];
                     let mut node = checker
                         .with_consuming(true, |c| c.check_argument(&read, checked, Origin::Value));
-                    // A property of a type parameter is passed as the word it is held as.
+                    // A property of a type parameter or generic function type is passed in its
+                    // erased ABI form; peel an outer `AdaptFunction` whose inner value is already
+                    // in that form so `copy()` avoids an unnecessary adapt-out + adapt-back.
                     if params
                         .get(index)
-                        .is_some_and(super::generic_members::is_word_position)
+                        .is_some_and(super::generic_members::has_erased_position)
                     {
-                        node = checker.word_of(node);
+                        let target = &call.recorded[index].1;
+                        let matches_target = matches!(
+                            checker.builder.kind(node),
+                            ExpressionKind::Coerce {
+                                value: inner,
+                                kind: prism_typed_tree::CoercionKind::AdaptFunction { .. },
+                            } if checker.ty(*inner) == *target
+                        );
+                        if matches_target {
+                            checker.unwrap_adapt_function(node);
+                        }
+                        node = checker.convert_to_form(node, target, span);
                     }
                     *argument = Argument::Written(node);
                     order.push(index);

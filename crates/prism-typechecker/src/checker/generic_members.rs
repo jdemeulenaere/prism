@@ -31,14 +31,91 @@ pub(super) fn is_word_position(declared: &Type) -> bool {
     }
 }
 
+/// Whether `declared` is a function type (or nullable of one) whose parameter or return types
+/// contain a class/interface type parameter position (D13 of `shared-function-values`).
+pub(super) fn is_generic_function_position(declared: &Type) -> bool {
+    match declared {
+        Type::Nullable(inner) => is_generic_function_position(inner),
+        Type::Fn { params, ret, .. } => {
+            params.iter().any(has_erased_position) || has_erased_position(ret)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `ty` is a word position or a function type containing one.
+pub(super) fn has_erased_position(ty: &Type) -> bool {
+    is_word_position(ty) || is_generic_function_position(ty)
+}
+
+/// The compiled calling form of a member's declared type `declared` under the class's type
+/// arguments `arguments` (D3 of `generic-classes`, D13 of `shared-function-values`):
+/// - a word position (`T`, `T?`) is `Any?`;
+/// - a function type (or nullable function type) erases its parameter and return word positions
+///   recursively;
+/// - everything else is `declared.substitute(arguments)`.
+pub(super) fn erased_member_type(declared: &Type, arguments: &[Type]) -> Type {
+    match declared {
+        _ if is_word_position(declared) => nullable_any(),
+        Type::Nullable(inner) => erased_member_type(inner, arguments).nullable(),
+        Type::Fn {
+            is_compose,
+            receiver,
+            params,
+            ret,
+        } => Type::Fn {
+            is_compose: *is_compose,
+            receiver: *receiver,
+            params: params
+                .iter()
+                .map(|param| erased_member_type(param, arguments))
+                .collect(),
+            ret: Box::new(erased_member_type(ret, arguments)),
+        },
+        _ => declared.substitute(arguments),
+    }
+}
+
 /// The type a use of a member records for the declared type `declared`, under the class's
-/// arguments `arguments` (D3): the word, `Any?`, for a word position, and the substituted type
-/// otherwise, which lowers like the declared one since a class's arguments are erased.
+/// arguments `arguments` (D3 of `generic-classes`, D13 of `shared-function-values`).
 pub(super) fn recorded_type(declared: &Type, arguments: &[Type]) -> Type {
-    if is_word_position(declared) {
-        nullable_any()
-    } else {
-        declared.substitute(arguments)
+    erased_member_type(declared, arguments)
+}
+
+/// Whether `a` and `b` have the exact same compiled calling form without needing an adapter or
+/// boxing/unboxing check: identical types, two class-word forms (`T`, `T?`, `Any?`), or two
+/// function types whose parameters and return types have the same calling form recursively.
+pub(super) fn same_calling_form(a: &Type, b: &Type) -> bool {
+    if a == b || *a == Type::Error || *b == Type::Error {
+        return true;
+    }
+    let a_class_word = *a == nullable_any() || is_class_word(a);
+    let b_class_word = *b == nullable_any() || is_class_word(b);
+    if a_class_word && b_class_word {
+        return true;
+    }
+    match (a, b) {
+        (Type::Nullable(ai), Type::Nullable(bi)) => same_calling_form(ai, bi),
+        (
+            Type::Fn {
+                is_compose: ac,
+                params: ap,
+                ret: ar,
+                ..
+            },
+            Type::Fn {
+                is_compose: bc,
+                params: bp,
+                ret: br,
+                ..
+            },
+        ) => {
+            ac == bc
+                && ap.len() == bp.len()
+                && ap.iter().zip(bp).all(|(x, y)| same_calling_form(x, y))
+                && same_calling_form(ar, br)
+        }
+        _ => false,
     }
 }
 
@@ -262,6 +339,119 @@ impl TypeChecker {
         };
         self.add(ExpressionKind::Coerce { value, kind }, word, span)
     }
+
+    /// Adapts a function value (or nullable of one) `value` to calling form `target` (D13 of
+    /// `shared-function-values`): unchanged when equal, `CoercionKind::Subtype` when their
+    /// calling forms already match (such as `(T) -> Unit` and `(Any?) -> Unit`), and
+    /// `CoercionKind::AdaptFunction` otherwise.
+    pub(super) fn adapt_function(
+        &mut self,
+        value: ExpressionId,
+        target: &Type,
+        span: Span,
+    ) -> ExpressionId {
+        let found = self.ty(value);
+        if found == *target || found == Type::Error || *target == Type::Error {
+            return value;
+        }
+        if matches!(target, Type::Nullable(_))
+            && matches!(
+                self.builder.kind(value),
+                ExpressionKind::Literal(prism_ast::Literal::Null)
+            )
+        {
+            return self.add(
+                ExpressionKind::Literal(prism_ast::Literal::Null),
+                target.clone(),
+                span,
+            );
+        }
+        let kind = if same_calling_form(&found, target) {
+            CoercionKind::Subtype
+        } else {
+            self.builder.note_adapter();
+            CoercionKind::AdaptFunction { borrowing: false }
+        };
+        self.add(ExpressionKind::Coerce { value, kind }, target.clone(), span)
+    }
+
+    /// Unwraps an `AdaptFunction` coercion `id` in place by replacing it with a zero-cost
+    /// pass-through `ExpressionKind::Block` of `inner`'s type, so neither `id` nor `inner` is
+    /// orphaned in the typed tree and `id` remains a value (not a place).
+    pub(super) fn unwrap_adapt_function(
+        &mut self,
+        id: ExpressionId,
+    ) -> Option<(ExpressionId, Type)> {
+        if let ExpressionKind::Coerce {
+            value: inner,
+            kind: CoercionKind::AdaptFunction { .. },
+        } = self.builder.kind(id).clone()
+        {
+            let inner_ty = self.ty(inner);
+            let span = self.builder.span_of(id);
+            self.builder.replace(
+                id,
+                ExpressionKind::Block {
+                    statements: Vec::new(),
+                    tail: Some(inner),
+                    close_brace: span,
+                },
+                inner_ty.clone(),
+                span,
+            );
+            return Some((id, inner_ty));
+        }
+        None
+    }
+
+    /// Converts `value` (checked against its substituted written type) into the ABI form `target`
+    /// expected by a generic class/interface member or override (`Any?` word or erased function
+    /// type).
+    pub(super) fn convert_to_form(
+        &mut self,
+        value: ExpressionId,
+        target: &Type,
+        span: Span,
+    ) -> ExpressionId {
+        let found = self.ty(value);
+        if found == *target || found == Type::Error || *target == Type::Error {
+            return value;
+        }
+        if *target == nullable_any() {
+            return self.word_of(value);
+        }
+        if found.is_function_value() && target.is_function_value() {
+            return self.adapt_function(value, target, span);
+        }
+        self.coerce_to(value, target)
+    }
+
+    /// Reads `value` (in its member's ABI form — a word or erased function type; a place when
+    /// `is_place`) into the substituted written type `written`.
+    pub(super) fn read_from_form(
+        &mut self,
+        value: ExpressionId,
+        written: &Type,
+        is_place: bool,
+        span: Span,
+    ) -> ExpressionId {
+        let found = self.ty(value);
+        if found == *written || found == Type::Error || *written == Type::Error {
+            return value;
+        }
+        if found == nullable_any() {
+            return self.read_word(value, written, is_place, span);
+        }
+        if found.is_function_value() && written.is_function_value() {
+            let owned = if is_place && self.builder.kind(value).is_place() {
+                self.add(ExpressionKind::Share { place: value }, found, span)
+            } else {
+                value
+            };
+            return self.adapt_function(owned, written, span);
+        }
+        value
+    }
 }
 
 impl TypeChecker {
@@ -271,7 +461,9 @@ impl TypeChecker {
         matches!(
             self.builder.kind(id),
             ExpressionKind::Coerce {
-                kind: CoercionKind::Unbox | CoercionKind::Upcast,
+                kind: CoercionKind::Unbox
+                    | CoercionKind::Upcast
+                    | CoercionKind::AdaptFunction { .. },
                 ..
             } | ExpressionKind::Share { .. }
         )
@@ -344,13 +536,34 @@ impl TypeChecker {
     }
 }
 
-/// The form a parameter or result of an override takes (D9): the word where the member it
-/// overrides takes one, its written type elsewhere.
+/// The form a parameter or result of an override takes (D9 of `generic-classes`, D13 of
+/// `shared-function-values`): the word where the member it overrides takes one, recursively
+/// through function and nullable types, and its written type elsewhere.
 fn conventional(base: &Type, written: &Type) -> Type {
     if is_word_position(base) || (base.is_word() && !written.is_word()) {
-        nullable_any()
-    } else {
-        written.clone()
+        return nullable_any();
+    }
+    match (base, written) {
+        (Type::Nullable(b), Type::Nullable(w)) => conventional(b, w).nullable(),
+        (
+            Type::Fn {
+                params: bp,
+                ret: br,
+                ..
+            },
+            Type::Fn {
+                is_compose,
+                receiver,
+                params: wp,
+                ret: wr,
+            },
+        ) if bp.len() == wp.len() => Type::Fn {
+            is_compose: *is_compose,
+            receiver: *receiver,
+            params: bp.iter().zip(wp).map(|(b, w)| conventional(b, w)).collect(),
+            ret: Box::new(conventional(br, wr)),
+        },
+        _ => written.clone(),
     }
 }
 
@@ -358,6 +571,16 @@ fn conventional(base: &Type, written: &Type) -> Type {
 /// `written` holds a word that the written type is converted to and from.
 pub(super) fn crosses_word(conventional: &Type, written: &Type) -> bool {
     *conventional == nullable_any() && !written.is_word()
+}
+
+/// Whether a position whose function takes `conventional` and whose callers and body see
+/// `written` crosses between a word or erased function form and a typed form (D9 of
+/// `generic-classes`, D13 of `shared-function-values`).
+pub(super) fn crosses_form(conventional: &Type, written: &Type) -> bool {
+    crosses_word(conventional, written)
+        || (conventional.is_function_value()
+            && written.is_function_value()
+            && !same_calling_form(conventional, written))
 }
 
 impl TypeChecker {
@@ -542,6 +765,103 @@ impl TypeChecker {
                 }
             }
         }
+        // Overriding properties of function types over a supertype's type parameters (e.g.
+        // `override val onEvent: (Int) -> Unit` for `interface Callback<T> { val onEvent: (T) -> Unit }`)
+        // take the introducer's erased function form on their getter and setter accessors (D13 of
+        // `shared-function-values`).
+        let property_overrides: Vec<String> = self
+            .classes
+            .get(id)
+            .map(|info| {
+                info.members
+                    .iter()
+                    .filter(|(name, member)| {
+                        !name.contains('#')
+                            && member.modifiers().is_override
+                            && matches!(member, super::classes::Member::Property(_))
+                    })
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in property_overrides {
+            let setter_key = super::properties::setter_name(&name);
+            let base_accessors = self.override_candidates(id).into_iter().find_map(|owner| {
+                if let Some(super::classes::Member::Property(base)) = self
+                    .classes
+                    .get(&owner)
+                    .and_then(|info| info.members.get(&name))
+                {
+                    return Some((
+                        base.getter.as_ref().map(|g| g.symbol.ty()),
+                        base.setter.as_ref().map(|s| s.symbol.ty()),
+                    ));
+                }
+                let hidden = self.hidden_member_signatures.get(&owner)?;
+                let getter = hidden.get(&name).map(|(ty, _)| ty.clone());
+                let setter = hidden.get(&setter_key).map(|(ty, _)| ty.clone());
+                (getter.is_some() || setter.is_some()).then_some((getter, setter))
+            });
+            let Some((base_getter_ty, base_setter_ty)) = base_accessors else {
+                continue;
+            };
+            let current = match self
+                .classes
+                .get(id)
+                .and_then(|info| info.members.get(&name))
+            {
+                Some(super::classes::Member::Property(prop)) => (
+                    prop.getter.as_ref().map(|g| (g.path(&name), g.symbol.ty())),
+                    prop.setter.as_ref().map(|s| {
+                        let setter_member = super::properties::setter_name(&name);
+                        (s.path(&setter_member), s.symbol.ty())
+                    }),
+                ),
+                _ => continue,
+            };
+            if let (Some(base_ty), Some((path, written))) = (&base_getter_ty, current.0) {
+                let is_fn_ret = matches!(&written, Type::Fn { ret, .. } if ret.is_function_value());
+                if is_fn_ret {
+                    if let Some(convention) = convention_of(base_ty, &written) {
+                        self.written_views.insert(path, written);
+                        if let Some(super::classes::Member::Property(prop)) = self
+                            .classes
+                            .get_mut(id)
+                            .and_then(|info| info.members.get_mut(&name))
+                        {
+                            if let Some(getter) = &mut prop.getter {
+                                if let crate::scope::SymbolKind::Function { fn_type, .. } =
+                                    &mut getter.symbol.kind
+                                {
+                                    *fn_type = convention;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let (Some(base_ty), Some((path, written))) = (&base_setter_ty, current.1) {
+                let is_fn_param = matches!(&written, Type::Fn { params, .. } if params.first().is_some_and(Type::is_function_value));
+                if is_fn_param {
+                    if let Some(convention) = convention_of(base_ty, &written) {
+                        self.written_views.insert(path, written);
+                        if let Some(super::classes::Member::Property(prop)) = self
+                            .classes
+                            .get_mut(id)
+                            .and_then(|info| info.members.get_mut(&name))
+                        {
+                            if let Some(setter) = &mut prop.setter {
+                                if let crate::scope::SymbolKind::Function { fn_type, .. } =
+                                    &mut setter.symbol.kind
+                                {
+                                    *fn_type = convention;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -600,9 +920,16 @@ fn machine_form(ty: &Type) -> Type {
 
 /// A written type for `ty`, for a declaration the checker writes.
 fn written_type(ty: &Type, span: Span) -> prism_ast::types::Type {
-    use prism_ast::types::Type as Written;
+    use prism_ast::types::{FunctionTypeReceiver, Type as Written, TypeKind};
     match ty {
         Type::Nullable(inner) => Written::nullable(written_type(inner, span), span),
+        Type::Reference { mutable, inner } => Written::new(
+            TypeKind::Reference {
+                mutable: *mutable,
+                inner: Box::new(written_type(inner, span)),
+            },
+            span,
+        ),
         Type::Class { id, arguments }
         | Type::Interface { id, arguments }
         | Type::Struct { id, arguments }
@@ -620,9 +947,207 @@ fn written_type(ty: &Type, span: Span) -> prism_ast::types::Type {
                 )
             }
         }
+        Type::Fn {
+            is_compose,
+            receiver,
+            params,
+            ret,
+        } => {
+            let (recv, rest) = if *receiver && !params.is_empty() {
+                let r = match &params[0] {
+                    Type::Reference { mutable, inner } => FunctionTypeReceiver {
+                        mutable: *mutable,
+                        ty: written_type(inner, span),
+                    },
+                    other => FunctionTypeReceiver {
+                        mutable: false,
+                        ty: written_type(other, span),
+                    },
+                };
+                (Some(Box::new(r)), &params[1..])
+            } else {
+                (None, params.as_slice())
+            };
+            Written::new(
+                TypeKind::Function {
+                    is_compose: *is_compose,
+                    receiver: recv,
+                    params: rest.iter().map(|p| written_type(p, span)).collect(),
+                    return_type: Box::new(written_type(ret, span)),
+                },
+                span,
+            )
+        }
+        Type::Unit => Written::new(TypeKind::Unit, span),
         Type::Bool => Written::named("Boolean", span),
         other => Written::named(other.to_string(), span),
     }
+}
+
+/// Synthesizes an AST expression converting `expr` from `from` to `to` inside a joining-class
+/// thunk (word unboxes, nullable function checks, and function wrappers).
+fn thunk_convert_expr(
+    expr: prism_ast::expr::Expr,
+    from: &Type,
+    to: &Type,
+    depth: usize,
+    span: Span,
+) -> prism_ast::expr::Expr {
+    use prism_ast::expr::{BinaryOp, CallArg, ClosureParameter, Expr, ExprKind, Literal};
+    use prism_ast::statement::{Block, Statement, StatementKind};
+    if same_calling_form(from, to) || from == to {
+        return expr;
+    }
+    if from.is_word() && !to.is_word() && !is_word_position(to) {
+        return Expr::new(
+            ExprKind::Cast {
+                expr: Box::new(expr),
+                ty: written_type(to, span),
+                safe: false,
+            },
+            span,
+        );
+    }
+    if to.is_word() && !from.is_word() {
+        return expr;
+    }
+    if let (Type::Nullable(fi), Type::Nullable(ti)) = (from, to) {
+        let var_name = format!("t#n{}", depth);
+        let let_stmt = Statement::new(
+            StatementKind::Local {
+                is_var: false,
+                name: var_name.clone(),
+                ty: None,
+                initializer: expr,
+                delegate: None,
+            },
+            span,
+        );
+        let cond = Expr::new(
+            ExprKind::Binary {
+                op: BinaryOp::NotEq,
+                left: Box::new(Expr::new(ExprKind::Ident(var_name.clone()), span)),
+                right: Box::new(Expr::new(ExprKind::Literal(Literal::Null), span)),
+            },
+            span,
+        );
+        let converted = thunk_convert_expr(
+            Expr::new(ExprKind::Ident(var_name), span),
+            fi,
+            ti,
+            depth + 1,
+            span,
+        );
+        let if_expr = Expr::new(
+            ExprKind::If {
+                cond: Box::new(cond),
+                then_branch: Box::new(converted),
+                else_branch: Some(Box::new(Expr::new(ExprKind::Literal(Literal::Null), span))),
+            },
+            span,
+        );
+        return Expr::new(
+            ExprKind::Block(Block {
+                statements: vec![let_stmt],
+                tail: Some(Box::new(if_expr)),
+                span,
+                close_brace: span,
+            }),
+            span,
+        );
+    }
+    if let (
+        Type::Fn {
+            params: fp,
+            ret: fr,
+            ..
+        },
+        Type::Fn {
+            params: tp,
+            ret: tr,
+            ..
+        },
+    ) = (from, to)
+    {
+        if fp.len() == tp.len() {
+            let fn_name = format!("t#f{}", depth);
+            let needs_bind = !matches!(expr.kind, ExprKind::Ident(_));
+            let callee_name = match &expr.kind {
+                ExprKind::Ident(name) => name.clone(),
+                _ => fn_name.clone(),
+            };
+            let mut closure_params = Vec::with_capacity(tp.len());
+            let mut call_args = Vec::with_capacity(tp.len());
+            for (i, (from_p, to_p)) in tp.iter().zip(fp.iter()).enumerate() {
+                let p_name = format!("a{}_{}", depth, i);
+                closure_params.push(ClosureParameter {
+                    name: p_name.clone(),
+                    ty: None,
+                    span,
+                    destructured: None,
+                });
+                let arg = thunk_convert_expr(
+                    Expr::new(ExprKind::Ident(p_name), span),
+                    from_p,
+                    to_p,
+                    depth + 1,
+                    span,
+                );
+                call_args.push(CallArg {
+                    name: None,
+                    value: arg,
+                    span,
+                    is_trailing_lambda: false,
+                    is_spread: false,
+                });
+            }
+            let inner_call = Expr::new(
+                ExprKind::Call {
+                    callee: Box::new(Expr::new(ExprKind::Ident(callee_name), span)),
+                    type_arguments: Vec::new(),
+                    args: call_args,
+                },
+                span,
+            );
+            let body_tail = thunk_convert_expr(inner_call, fr, tr, depth + 1, span);
+            let closure = Expr::new(
+                ExprKind::Closure {
+                    params: closure_params,
+                    arrow: (!tp.is_empty()).then_some(span),
+                    body: Block {
+                        statements: Vec::new(),
+                        tail: Some(Box::new(body_tail)),
+                        span,
+                        close_brace: span,
+                    },
+                },
+                span,
+            );
+            if needs_bind {
+                let let_stmt = Statement::new(
+                    StatementKind::Local {
+                        is_var: false,
+                        name: fn_name,
+                        ty: None,
+                        initializer: expr,
+                        delegate: None,
+                    },
+                    span,
+                );
+                return Expr::new(
+                    ExprKind::Block(Block {
+                        statements: vec![let_stmt],
+                        tail: Some(Box::new(closure)),
+                        span,
+                        close_brace: span,
+                    }),
+                    span,
+                );
+            }
+            return closure;
+        }
+    }
+    expr
 }
 
 impl TypeChecker {
@@ -837,8 +1362,9 @@ impl TypeChecker {
         let mut call_args = Vec::new();
         for (index, (param, given)) in params.iter().zip(&given).enumerate() {
             let parameter = format!("value{}", index);
-            let word = is_word_position(param) || param.is_word();
-            let declared_ty = if word && !is_word_position(given) {
+            let declared_ty = if is_generic_function_position(param) {
+                erased_member_type(param, &arguments)
+            } else if (is_word_position(param) || param.is_word()) && !is_word_position(given) {
                 nullable_any()
             } else {
                 given.clone()
@@ -853,18 +1379,7 @@ impl TypeChecker {
                 span,
             });
             let read = Expr::new(ExprKind::Ident(parameter), span);
-            let value = if word && !given.is_word() && !is_word_position(given) {
-                Expr::new(
-                    ExprKind::Cast {
-                        expr: Box::new(read),
-                        ty: written_type(given, span),
-                        safe: false,
-                    },
-                    span,
-                )
-            } else {
-                read
-            };
+            let value = thunk_convert_expr(read, &declared_ty, given, 0, span);
             call_args.push(CallArg {
                 name: None,
                 value,
@@ -873,10 +1388,12 @@ impl TypeChecker {
                 is_spread: false,
             });
         }
-        let ret_ty = if is_word_position(&ret) || ret.is_word() {
+        let ret_ty = if is_generic_function_position(&ret) {
+            erased_member_type(&ret, &arguments)
+        } else if is_word_position(&ret) || ret.is_word() {
             nullable_any()
         } else {
-            given_ret
+            given_ret.clone()
         };
         // A generic class's thunk takes its receiver with the class's own type parameters
         // (`C<T, ...>`), so its body checks once over words with `T` in scope, just as the
@@ -909,6 +1426,7 @@ impl TypeChecker {
             },
             span,
         );
+        let body_expr = thunk_convert_expr(call, &given_ret, &ret_ty, 100, span);
         let declaration = prism_ast::FunctionDecl {
             annotations: Vec::new(),
             context: None,
@@ -929,7 +1447,7 @@ impl TypeChecker {
             type_parameters: Vec::new(),
             params: thunk_params,
             return_type: Some(written_type(&ret_ty, span)),
-            body: Some(prism_ast::FunctionBody::Expr(call)),
+            body: Some(prism_ast::FunctionBody::Expr(body_expr)),
             library: None,
             span,
         };

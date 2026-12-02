@@ -101,7 +101,9 @@ impl GenericRecord {
                     }
                     record
                 }
-                BodyOwner::Function(_) | BodyOwner::Value(_) => None,
+                BodyOwner::Function(_)
+                | BodyOwner::Value(_)
+                | BodyOwner::FunctionAdapter { .. } => None,
             };
             owners.push(owner);
         }
@@ -202,7 +204,10 @@ pub fn parent_of(owner: &BodyOwner) -> Option<BodyId> {
         BodyOwner::Closure { parent, .. }
         | BodyOwner::Try { parent, .. }
         | BodyOwner::Restart { function: parent } => Some(*parent),
-        BodyOwner::Function(_) | BodyOwner::Value(_) | BodyOwner::Default { .. } => None,
+        BodyOwner::Function(_)
+        | BodyOwner::Value(_)
+        | BodyOwner::Default { .. }
+        | BodyOwner::FunctionAdapter { .. } => None,
     }
 }
 

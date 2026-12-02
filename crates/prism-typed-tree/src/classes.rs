@@ -154,11 +154,28 @@ fn lower_body(body: &mut Body) {
             | ExpressionKind::Coerce {
                 kind: crate::tree::CoercionKind::Subtype,
                 ..
-            } if matches!(expression.ty, Type::Fn { .. })
+            } if expression.ty.is_function_value()
                 && (expression.ty.mentions_class()
                     || expression.ty.mentions_function_parameter()) =>
             {
                 written.push((WrittenOf::Closure(id), expression.ty.clone()));
+            }
+            ExpressionKind::Coerce {
+                value,
+                kind: crate::tree::CoercionKind::AdaptFunction { .. },
+            } => {
+                if expression.ty.is_function_value()
+                    && (expression.ty.mentions_class()
+                        || expression.ty.mentions_function_parameter())
+                {
+                    written.push((WrittenOf::Closure(id), expression.ty.clone()));
+                }
+                let from_ty = &body.expressions[*value].ty;
+                if from_ty.is_function_value()
+                    && (from_ty.mentions_class() || from_ty.mentions_function_parameter())
+                {
+                    written.push((WrittenOf::AdapterFrom(id), from_ty.clone()));
+                }
             }
             _ => {}
         }
