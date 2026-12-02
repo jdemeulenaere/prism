@@ -279,10 +279,13 @@ pub fn apply_now() -> Option<AppliedReload> {
 /// Defers reloads to the reload points the calling frame loop runs (D4 of `hot-reload`): from
 /// now on a request does not interrupt the program, but calls `wake`.
 pub fn defer_to_reload_points(wake: fn()) {
-    let mut policy = policy();
-    policy.policy = ReloadPolicy::AtReloadPoints;
-    policy.wake = Some(wake);
-    AT_RELOAD_POINTS.store(true, Ordering::Release);
+    {
+        let mut policy = policy();
+        policy.policy = ReloadPolicy::AtReloadPoints;
+        policy.wake = Some(wake);
+        AT_RELOAD_POINTS.store(true, Ordering::Release);
+    }
+    crate::object::set_doubling_enabled(false);
 }
 
 /// Applies reloads at the program's next call again, the default. A reload still pending is
@@ -295,6 +298,7 @@ pub fn apply_at_next_call() {
         policy.wake = None;
         AT_RELOAD_POINTS.store(false, Ordering::Release);
     }
+    crate::object::set_doubling_enabled(true);
     // Taken after the policy changed: a request between the two interrupts by itself.
     if pending().is_some() {
         INTERRUPT_PENDING.store(true, Ordering::SeqCst);

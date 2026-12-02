@@ -71,12 +71,11 @@ use prism_object::{
     TRACE_FIELD_NULLABLE_REF, TRACE_FIELD_THIS_CAPTURE, TRACE_SLOT_FUNCTION_OUTSIDE,
     TRACE_SLOT_GLUE, TRACE_SLOT_KIND_MASK, TRACE_SLOT_POINTER, TRACE_SLOT_WORD,
 };
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::thread::ThreadId;
 
 /// A fast non-cryptographic hasher for object addresses (`usize`, 16-byte aligned).
@@ -858,7 +857,9 @@ const INITIAL_DOUBLING_THRESHOLD: usize = 1024;
 /// Monotonic activity counter for tracked runs: increments on every tracked allocation,
 /// destruction, and [`record_object_activity`] call.
 pub fn object_activity() -> u64 {
-    ACTIVITY.load(Ordering::Relaxed)
+    let external = ACTIVITY.load(Ordering::Relaxed);
+    let table_ops = with_objects(|objects| objects.made.wrapping_add(objects.freed));
+    external.wrapping_add(table_ops)
 }
 
 /// Records that tracked session activity happened (e.g. a UI event, composition pass, side
@@ -951,6 +952,9 @@ struct ObjectTable {
     /// `None` until the first object, so that the table can be a `static`.
     live: Option<PointerMap<ObjectRecord>>,
     made: u64,
+    /// Number of tracked objects freed in the current run; combined with `made` and `ACTIVITY`
+    /// inside [`object_activity`] so allocation/free tracking avoids extra atomic RMWs.
+    freed: u64,
     /// For each object foreign code holds through the table's `hold`, each holder's label and
     /// how many references it holds.
     held: Option<PointerMap<Vec<(String, usize)>>>,
@@ -958,7 +962,7 @@ struct ObjectTable {
     /// `cycle-reports`), cleared when each object is freed or a new run starts.
     reported: Option<PointerSet>,
     /// Live-object count at which a non-UI tracked run triggers its next cycle-analysis pass
-    /// (D2 doubling trigger).
+    /// (D2 doubling trigger), or `usize::MAX` while deferred to a UI frame loop's idle trigger.
     doubling_threshold: usize,
     /// The program thread that started the current run (`clear_objects`), used to guard
     /// `report_new_cycles` against off-thread calls while the program thread is active.
@@ -968,22 +972,99 @@ struct ObjectTable {
     run_active: bool,
 }
 
-static OBJECTS: Mutex<ObjectTable> = Mutex::new(ObjectTable {
-    live: None,
-    made: 0,
-    held: None,
-    reported: None,
-    doubling_threshold: INITIAL_DOUBLING_THRESHOLD,
-    owner_thread: None,
-    run_active: false,
-});
+/// Spin-locked holder for [`ObjectTable`]: objects are allocated and freed on a single program
+/// thread so the lock is uncontended in practice, avoiding `os_unfair_lock` dylib calls on every
+/// tracked allocation and free while staying thread-safe for foreign checks and post-run inspection.
+struct ObjectsStore {
+    locked: AtomicBool,
+    table: UnsafeCell<ObjectTable>,
+}
 
+// SAFETY: `table` is only accessed while `locked` is held.
+unsafe impl Sync for ObjectsStore {}
+
+struct ObjectsGuard<'a>(&'a AtomicBool);
+
+impl Drop for ObjectsGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl ObjectsStore {
+    #[cold]
+    #[inline(never)]
+    fn lock_slow(&self) {
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            while self.locked.load(Ordering::Relaxed) {
+                std::hint::spin_loop();
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn lock(&self) -> ObjectsGuard<'_> {
+        if self
+            .locked
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            self.lock_slow();
+        }
+        ObjectsGuard(&self.locked)
+    }
+}
+
+static OBJECTS: ObjectsStore = ObjectsStore {
+    locked: AtomicBool::new(false),
+    table: UnsafeCell::new(ObjectTable {
+        live: None,
+        made: 0,
+        freed: 0,
+        held: None,
+        reported: None,
+        doubling_threshold: INITIAL_DOUBLING_THRESHOLD,
+        owner_thread: None,
+        run_active: false,
+    }),
+};
+
+fn next_doubling_threshold(live_len: usize) -> usize {
+    if crate::reload::is_at_reload_points() {
+        usize::MAX
+    } else {
+        live_len.saturating_mul(2).max(INITIAL_DOUBLING_THRESHOLD)
+    }
+}
+
+/// Enables or disables the live-object doubling trigger: UI frame loops disable it while
+/// reloads are deferred to reload points so idle detection owns cycle checks (D2 of
+/// `cycle-reports`) and allocations never take the doubling branch during frames.
+pub(crate) fn set_doubling_enabled(enabled: bool) {
+    with_objects(|objects| {
+        objects.doubling_threshold = if enabled {
+            objects
+                .live
+                .as_ref()
+                .map_or(0, HashMap::len)
+                .saturating_mul(2)
+                .max(INITIAL_DOUBLING_THRESHOLD)
+        } else {
+            usize::MAX
+        };
+    })
+}
+
+#[inline(always)]
 fn with_objects<T>(f: impl FnOnce(&mut ObjectTable) -> T) -> T {
-    // A poisoned lock only means an earlier panic of the host; the table is still usable.
-    let mut objects = OBJECTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    f(&mut objects)
+    let _guard = OBJECTS.lock();
+    // SAFETY: `_guard` holds exclusive access to `OBJECTS.table` for the duration of `f`.
+    f(unsafe { &mut *OBJECTS.table.get() })
 }
 
 /// Forgets the objects an earlier run recorded: a new run starts with none on the calling
@@ -1004,7 +1085,8 @@ pub(crate) fn clear_objects() {
             reported.clear();
         }
         objects.made = 0;
-        objects.doubling_threshold = INITIAL_DOUBLING_THRESHOLD;
+        objects.freed = 0;
+        objects.doubling_threshold = next_doubling_threshold(0);
         objects.owner_thread = Some(current);
         objects.run_active = true;
     })
@@ -1028,7 +1110,8 @@ pub fn clear_tracked_objects() {
             reported.clear();
         }
         objects.made = 0;
-        objects.doubling_threshold = INITIAL_DOUBLING_THRESHOLD;
+        objects.freed = 0;
+        objects.doubling_threshold = next_doubling_threshold(0);
         objects.owner_thread = None;
         objects.run_active = false;
     })
@@ -1069,12 +1152,11 @@ fn check_thread(reference: *mut u8) {
 }
 
 /// Records a new object. Out of line: the entry point that allocates keeps its registers for
-/// the path every run takes.
-#[cold]
+/// the path every run takes. Not `#[cold]` so the tracked `--watch` path compiles for speed
+/// rather than size (its callers `allocate_slowly` / `allocate_variable` stay cold).
 #[inline(never)]
 fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *const Location) {
     let thread = checking().then(|| std::thread::current().id());
-    ACTIVITY.fetch_add(1, Ordering::Relaxed);
     let trigger_doubling = with_objects(|objects| {
         let ordinal = objects.made;
         objects.made += 1;
@@ -1107,11 +1189,10 @@ fn record_object(reference: *mut u8, descriptor: *const TypeDescriptor, site: *c
 
 /// Forgets an object that is destroyed, and what foreign code held of it. Out of line, like
 /// [`record_object`].
-#[cold]
 #[inline(never)]
 fn forget_object(reference: *mut u8) {
-    ACTIVITY.fetch_add(1, Ordering::Relaxed);
     with_objects(|objects| {
+        objects.freed += 1;
         if let Some(live) = &mut objects.live {
             live.remove(&(reference as usize));
         }
@@ -2087,13 +2168,10 @@ pub fn report_new_cycles() -> Option<String> {
             return (Vec::new(), false);
         }
         let Some(table) = &objects.live else {
-            objects.doubling_threshold = INITIAL_DOUBLING_THRESHOLD;
+            objects.doubling_threshold = next_doubling_threshold(0);
             return (Vec::new(), true);
         };
-        objects.doubling_threshold = table
-            .len()
-            .saturating_mul(2)
-            .max(INITIAL_DOUBLING_THRESHOLD);
+        objects.doubling_threshold = next_doubling_threshold(table.len());
         let mut snapshot = Vec::with_capacity(table.len());
         for (&reference, record) in table.iter() {
             snapshot.push(LiveObject {
