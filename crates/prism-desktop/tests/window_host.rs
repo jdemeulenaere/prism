@@ -179,14 +179,15 @@ fn window_host_app_idle_cycle_pass_runs_once_and_never_without_activity() {
             setters::set_chain(box_node, &[]).unwrap();
             k.end_group().unwrap();
         });
-        let result = prism_ui::app::run_app_with(Box::new(host), measurer, body);
-        assert!(result.is_ok(), "window app failed: {:?}", result);
+        let counters = prism_ui::app::run_app_with(Box::new(host), measurer, body)
+            .expect("window app succeeds");
         unsafe {
             *(node as *mut *mut u8) = std::ptr::null_mut();
             prism_runtime::prism_rt_object_release(node);
             prism_runtime::prism_rt_object_release(node);
         }
         prism_runtime::start(Vec::new(), false);
+        counters
     });
 
     ready_rx.recv().unwrap();
@@ -250,6 +251,20 @@ fn window_host_app_idle_cycle_pass_runs_once_and_never_without_activity() {
         "on-demand check must not wait for the 500 ms idle delay"
     );
 
+    // Pure on-demand cycle wake must not schedule an extra frame or follow-up idle pass.
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        prism_runtime::cycle_pass_count(),
+        3,
+        "pure on-demand wake must not trigger an extra frame or follow-up idle pass"
+    );
+
     endpoint.input.send(WindowMessage::Close).unwrap();
-    thread.join().unwrap();
+    let counters = thread.join().unwrap();
+    // Initial Frame, Press, Press's Frame, on-demand Wake — no extra Frame after on-demand Wake.
+    assert_eq!(
+        counters.events, 4,
+        "expected exactly 4 events (Frame, Press, Frame, Wake), got {:?}",
+        counters
+    );
 }

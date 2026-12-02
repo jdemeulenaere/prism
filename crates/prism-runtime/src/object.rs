@@ -911,10 +911,11 @@ pub fn run_pending_cycle_check() {
     if !CYCLE_CHECK_REQUESTED.load(Ordering::SeqCst) {
         return;
     }
-    if !tracking_objects()
-        || DESTRUCTION.with(|destruction| destruction.active.get())
-        || ANALYZING.with(Cell::get)
-    {
+    if !tracking_objects() {
+        CYCLE_CHECK_REQUESTED.store(false, Ordering::SeqCst);
+        return;
+    }
+    if DESTRUCTION.with(|destruction| destruction.active.get()) || ANALYZING.with(Cell::get) {
         return;
     }
     if !CYCLE_CHECK_REQUESTED.swap(false, Ordering::SeqCst) {
@@ -923,6 +924,19 @@ pub fn run_pending_cycle_check() {
     if let Some(report) = report_new_cycles() {
         write_cycle_report(&report);
     }
+}
+
+/// Whether the calling thread is currently inside iterative object destruction
+/// ([`destroy_in_turn`]), during which queued dead objects hold link pointers in their count
+/// words and must never be traced.
+pub(crate) fn is_destruction_active() -> bool {
+    DESTRUCTION.with(|destruction| destruction.active.get())
+}
+
+/// Whether the calling thread is the active program thread of the current object run.
+pub(crate) fn is_current_thread_owner() -> bool {
+    let current = std::thread::current().id();
+    with_objects(|objects| objects.run_active && objects.owner_thread == Some(current))
 }
 
 /// Whether no tracked program run is currently active (`finish()` completed or objects were

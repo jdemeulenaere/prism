@@ -1214,9 +1214,14 @@ pub fn dump_instance_clif(entry: &Path) -> Result<String, WorkspaceError> {
 /// between [`prepare_run`] and [`start_run`] instead (D3 of `desktop-window`).
 pub fn run_file(entry: &Path, options: &RunOptions) -> Result<i32, WorkspaceError> {
     let compiled = prepare_run(entry, options)?;
-    start_run(&compiled, options, |_, _| {})?
+    let result = start_run(&compiled, options, |_, _| {})?
         .join()
-        .map_err(WorkspaceError::Backend)
+        .map_err(WorkspaceError::Backend);
+    if options.check_allocations || options.track_objects {
+        // Clear tracked live objects before `compiled` (and its JIT descriptors) drops.
+        prism_runtime::clear_tracked_objects();
+    }
+    result
 }
 
 /// Compiles the program whose entry file is `entry` for [`start_run`], as [`run_file`] does:

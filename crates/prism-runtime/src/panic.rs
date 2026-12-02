@@ -45,6 +45,26 @@ pub(crate) fn stop_program(status: i32, exited: bool) -> ! {
     match handler {
         Some(on_stop) => {
             crate::stack::clear_stack_limit();
+            // Reset any UI frame-loop reload policy before telling the session so a restarted
+            // non-UI run (or non-UI setup before `runApp`) never inherits `AtReloadPoints`, a
+            // stale UI waker, or disabled live-object doubling.
+            crate::reload::reset_policy();
+            if exited
+                && !crate::object::is_destruction_active()
+                && crate::object::is_current_thread_owner()
+            {
+                if crate::allocation::is_tracking_objects() {
+                    if let Some(cycles) = crate::object::report_new_cycles() {
+                        crate::object::write_cycle_report(&cycles);
+                    }
+                }
+                crate::object::end_object_run();
+            } else {
+                // Fatal error, layout restart, or `exitProcess` from inside a drop hook: never
+                // trace half-initialized or queued-for-destruction objects, and clear the
+                // registry so no post-stop `cycles` command can dereference corrupted counts.
+                crate::object::clear_tracked_objects();
+            }
             // The session may start the next run as soon as it is told: the place of the
             // program thread is free before that.
             crate::pool::leave_program_thread();
@@ -649,6 +669,91 @@ mod tests {
         assert_eq!(block as usize, freed);
         // SAFETY: allocated above with this size and alignment.
         unsafe { crate::prism_rt_free(block, 900, 8) };
+    }
+
+    /// Findings 1 & 4: `stop_program` under watch mode resets `reload::POLICY` back to
+    /// `AtNextCall`, reports cycles and marks the run quiescent on `exitProcess`, and clears
+    /// tracked objects without tracing if `exitProcess` is called from inside a drop hook.
+    #[test]
+    fn watch_stop_program_resets_policy_and_handles_exit_quiescence() {
+        let _lock = crate::test_lock();
+        fn dummy_wake() {}
+
+        // 1. Normal `exitProcess(0)` while `AtReloadPoints` was active: resets policy, runs
+        //    exit cycle pass, and leaves `is_object_run_quiescent() == true` so a post-exit
+        //    `report_new_cycles()` on the session thread executes cleanly.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        set_watch_mode(Some(Arc::new(move |status, exited| {
+            let _ = tx.lock().unwrap().send((status, exited));
+        })));
+        let _parked1 = std::thread::spawn(|| {
+            crate::output::start_with_tracking(Vec::new(), false, true);
+            crate::reload::defer_to_reload_points(dummy_wake);
+            assert!(crate::reload::is_at_reload_points());
+            crate::prism_rt_exit(0);
+        });
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap(),
+            (0, true)
+        );
+        assert_eq!(
+            crate::reload::reload_policy(),
+            crate::reload::ReloadPolicy::AtNextCall,
+            "stop_program must restore AtNextCall"
+        );
+        assert!(!crate::reload::is_at_reload_points());
+        assert!(
+            crate::object::is_object_run_quiescent(),
+            "exitProcess must mark object run quiescent"
+        );
+        let passes_at_exit = crate::object::cycle_pass_count();
+        assert_eq!(passes_at_exit, 1, "exitProcess must run one exit pass");
+        assert_eq!(crate::object::report_new_cycles(), None);
+        assert_eq!(
+            crate::object::cycle_pass_count(),
+            2,
+            "post-exit on-demand pass on watcher thread must run cleanly"
+        );
+
+        // 2. `exitProcess(0)` called from inside a drop hook (`DESTRUCTION.active == true`):
+        //    must NOT trace queued dead objects and must clear tracked objects cleanly.
+        static DROP_SITE: prism_object::Location =
+            prism_object::Location::new("drop_exit.prism", 1, 1);
+        unsafe extern "C" fn exit_in_drop(_value: *mut u8) {
+            crate::prism_rt_exit(0);
+        }
+        static EXIT_DESC: prism_object::TypeDescriptor = prism_object::TypeDescriptor {
+            drop: Some(exit_in_drop),
+            ..prism_object::TypeDescriptor::new("test::ExitInDrop", 8, 8, [99; 32])
+        };
+
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        let tx2 = Mutex::new(tx2);
+        set_watch_mode(Some(Arc::new(move |status, exited| {
+            let _ = tx2.lock().unwrap().send((status, exited));
+        })));
+        let _parked2 = std::thread::spawn(|| {
+            crate::output::start_with_tracking(Vec::new(), false, true);
+            unsafe {
+                let obj = crate::prism_rt_object_allocate_zeroed(&EXIT_DESC, &DROP_SITE);
+                crate::prism_rt_object_release(obj);
+            }
+        });
+        assert_eq!(
+            rx2.recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap(),
+            (0, true)
+        );
+        assert!(crate::object::is_object_run_quiescent());
+        assert_eq!(
+            crate::object::cycle_pass_count(),
+            0,
+            "must NOT trace objects when exitProcess runs inside DESTRUCTION.active"
+        );
+        assert_eq!(crate::object::report_new_cycles(), None);
+        set_watch_mode(None);
+        crate::allocation::start_tracking(false);
     }
 
     #[test]

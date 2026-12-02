@@ -42,7 +42,12 @@ fn median_u64(mut values: Vec<u64>) -> u64 {
 #[test]
 #[ignore]
 fn watch_registry_worker() {
-    let entry = PathBuf::from(std::env::var("PRISM_MEASURE_ENTRY").expect("entry"));
+    let Ok(entry) = std::env::var("PRISM_MEASURE_ENTRY") else {
+        // Subprocess helper invoked by `watch_registry_overhead`; no-op when invoked directly
+        // via `cargo test --release -p prism-cli --test cycle_report_timing -- --ignored`.
+        return;
+    };
+    let entry = PathBuf::from(entry);
     let events_path = PathBuf::from(std::env::var("PRISM_MEASURE_EVENTS").expect("events"));
     let edits_path = PathBuf::from(std::env::var("PRISM_MEASURE_EDITS").expect("edits"));
     let track = std::env::var("PRISM_MEASURE_TRACK").as_deref() == Ok("1");

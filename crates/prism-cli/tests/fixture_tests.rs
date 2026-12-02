@@ -952,6 +952,9 @@ fn leaks_only_cycles(stderr: &str) -> bool {
         }
         members.extend(split_cycle_path(path).into_iter().map(str::to_string));
     }
+    let has_state_member = members.iter().any(|member| {
+        member.starts_with("prism/compose/runtime/state::SnapshotMutableStateImpl (")
+    });
     // Every line `  <type>, created at <site>: <count>` of the objects still live names a
     // member.
     let Some(objects_at) = lines
@@ -973,6 +976,12 @@ fn leaks_only_cycles(stderr: &str) -> bool {
         let Some((name, rest)) = object.split_once(", created at ") else {
             return false;
         };
+        // A `SnapshotMutableStateImpl` on the cycle retains its `SnapshotMutationPolicy` object
+        // (for example `StructuralEqualityPolicy`), a leaf held only by that state.
+        if has_state_member && name.starts_with("prism/compose/runtime/snapshot_mutation_policy::")
+        {
+            continue;
+        }
         let site = rest.rsplit_once(": ").map_or(rest, |(site, _)| site);
         if !members.contains(&format!("{} ({})", name, site)) {
             return false;

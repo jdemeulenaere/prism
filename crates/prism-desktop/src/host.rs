@@ -291,7 +291,14 @@ impl WindowHost {
             }
             WindowMessage::Close => None,
             WindowMessage::Wake => {
-                self.frame_due = true;
+                // A pure on-demand cycle check wake only returns control to `App::run_tracked`'s
+                // loop with no UI state or code change; a pending reload or direct `WindowHost::wake`
+                // makes a frame due so the frame follows the reload point.
+                if !prism_runtime::has_pending_cycle_check()
+                    || prism_runtime::reload::has_pending_request()
+                {
+                    self.frame_due = true;
+                }
                 Some(HostEvent::Wake)
             }
         }

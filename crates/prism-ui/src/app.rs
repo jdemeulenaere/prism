@@ -208,11 +208,16 @@ fn run_app_from(
     let _class = crate::platform::user_interactive();
     // Reloads wait for the frame loop's reload point while the app runs, and apply at the
     // program's next call again once it ends, a pending one included (D2 of
-    // `compose-hot-reload`).
+    // `compose-hot-reload`). Guarded so unwinding also restores `AtNextCall`.
+    struct ReloadPointsGuard;
+    impl Drop for ReloadPointsGuard {
+        fn drop(&mut self) {
+            reload::apply_at_next_call();
+        }
+    }
     reload::defer_to_reload_points(wake_for_reload);
-    let result = run_deferring(host, measurer, content, called, element_measurer);
-    reload::apply_at_next_call();
-    result
+    let _reload_guard = ReloadPointsGuard;
+    run_deferring(host, measurer, content, called, element_measurer)
 }
 
 fn run_deferring(

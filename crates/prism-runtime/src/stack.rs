@@ -195,11 +195,14 @@ pub extern "C" fn prism_rt_stack_check_failed(stack_pointer: usize, glue: u8) ->
         crate::reload::apply_pending();
         if glue == 0 {
             crate::object::run_pending_cycle_check();
-        } else if crate::object::has_pending_cycle_check()
+        }
+        if crate::object::has_pending_cycle_check()
+            && crate::object::tracking_objects()
             && stack_pointer >= REAL_LIMIT.load(Ordering::SeqCst)
         {
-            // A glue entry consumed the interrupt before a body entry could run the pending cycle
-            // check: re-arm so the next body entry (`glue == 0`) runs it safely.
+            // Either a glue entry arrived first, or `run_pending_cycle_check` deferred because
+            // this thread is inside destruction (`DESTRUCTION.active`) or an active analysis
+            // pass (`ANALYZING`): re-arm so the first safe body entry (`glue == 0`) runs it.
             interrupt();
         }
     }

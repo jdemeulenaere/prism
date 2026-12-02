@@ -128,6 +128,7 @@ pub fn finish() -> i32 {
         }
     }
     crate::object::end_object_run();
+    crate::reload::reset_policy();
     flush();
     match report {
         None if crate::errors::reported_uncaught() => crate::PANIC_EXIT_STATUS,

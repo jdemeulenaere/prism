@@ -475,9 +475,11 @@ impl WatchSession {
             }
         }
         // The old program's modules are freed: clear tracked objects first so no stale
-        // descriptor pointer outlives `self.program`.
+        // descriptor pointer outlives `self.program`, and reset reload policy in case the
+        // previous run stopped abnormally from inside a UI frame loop.
         if !self.running {
             prism_runtime::clear_tracked_objects();
+            prism_runtime::reload::reset_policy();
         }
         self.program = None;
         let main = build.main.clone();

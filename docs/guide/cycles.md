@@ -157,7 +157,7 @@ prism run --headless --check-allocations --events app/session.events app/main.pr
 
 ### Reading a report
 
-- **Header:** `cycle: N objects that only each other keep alive (B bytes with what they hold)` — `N` is the number of objects on the cycle path (including collections, state holders, and closures); `B` sums the unreachable traced objects reachable from that cycle (leaf buffers such as `String` or `IntArray` are not traced).
+- **Header:** `cycle: N objects that only each other keep alive (B bytes with what they hold)` — `N` is the number of objects in the cycle (its strongly connected component, including collections, state holders, and bypassed part closures); `B` sums the unreachable traced objects reachable from that cycle (leaf buffers such as `String` or `IntArray` are not traced).
 - **Path:** walks the shortest cycle with `Type (file:line:col) .property -> ...`. Precompiled library classes such as `ArrayList` or `SnapshotMutableStateImpl` appear without internal field names; closures print as `() -> Unit (file:line:col) .this ->`. Cycles longer than 8 objects truncate with `...`.
 - **Help line:** suggests a nullable reference property on the path (preferring the last one visible, usually the back link) or `'@Weak { ... }'` when the cycle goes through a closure capturing `this`.
 - **Nothing is freed:** reporting is strictly diagnostic and never modifies reference counts or frees objects. Leaked objects remain allocated until you break the cycle.

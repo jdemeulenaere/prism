@@ -1277,3 +1277,433 @@ fn d2_flag_off_runs_zero_cycle_passes_and_prints_nothing() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Finding 1 regression: when a UI app stops via layout-change restart (`panic::stop_program`)
+/// and restarts into a non-UI `main()`, `reload::POLICY` and `AT_RELOAD_POINTS` must be reset
+/// to `AtNextCall` / `false` so BOTH mid-run live-object doubling AND mid-loop stdin `cycles`
+/// interrupts fire before exit.
+#[test]
+fn d2_ui_layout_restart_into_non_ui_restores_doubling_and_on_demand_cycles() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let dir = temp_dir("d2-ui-to-non-ui");
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
+    let main = dir.join("main.prism");
+    let events = dir.join("events");
+
+    let v1 = r#"
+import /prism/compose/layout/column
+import /prism/compose/material3/text
+import /prism/compose/ui/run_app
+import /prism/core
+
+class Node {
+    var peer: Node? = null
+}
+
+fun flushPipe() {
+    var i = 0
+    while (i < 140) {
+        println("................................................................")
+        i += 1
+    }
+}
+
+@Composable
+fun App() {
+    Column { Text("ui") }
+}
+
+fun main() {
+    println("UI_READY")
+    flushPipe()
+    runApp("UI", 300, 200) { App() }
+}
+"#;
+    // Layout change (`var tag: Int = 0` on `Node`) + switch `main()` to a non-UI program that:
+    // 1. Triggers mid-run doubling (1,100 live `Leaf`s after leaking a `Node` cycle) and prints
+    //    `DOUBLING_DONE`.
+    // 2. Leaks a second `Peer` cycle, prints `WAIT_ON_DEMAND`, and loops calling `keepGoing()`
+    //    so a mid-loop stdin `cycles` command must interrupt the loop via `stack::interrupt()`,
+    //    followed by a body reload of `keepGoing()` to exit cleanly.
+    let v2 = r#"
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Node {
+    var tag: Int = 0
+    var peer: Node? = null
+}
+
+class Peer {
+    var other: Peer? = null
+}
+
+class Leaf(val n: Int)
+
+fun makeNodeCycle() {
+    val a = Node()
+    val b = Node()
+    a.peer = b
+    b.peer = a
+}
+
+fun makePeerCycle() {
+    val a = Peer()
+    val b = Peer()
+    a.other = b
+    b.other = a
+}
+
+fun keepGoing(): Boolean = true
+
+fun spinStep(): Int {
+    var s = 0
+    var i = 0
+    while (i < 5000) {
+        s += i
+        i += 1
+    }
+    return s
+}
+
+fun flushPipe() {
+    // Non-TTY stdout buffers up to 8 KiB (`OUTPUT_BUFFER_SIZE`); exceed it so the parent test
+    // receives `WAIT_ON_DEMAND` immediately while `main` stays inside `while (keepGoing())`.
+    var i = 0
+    while (i < 140) {
+        println("................................................................")
+        i += 1
+    }
+}
+
+fun main() {
+    makeNodeCycle()
+    val live: MutableList<Leaf> = mutableListOf()
+    var i = 0
+    while (i < 1100) {
+        live.add(Leaf(i))
+        i += 1
+    }
+    println("DOUBLING_DONE")
+    makePeerCycle()
+    println("WAIT_ON_DEMAND")
+    flushPipe()
+    var acc = 0
+    while (keepGoing()) {
+        acc += spinStep()
+    }
+    println(if (acc >= 0) "EXITED" else "EXITED")
+}
+"#;
+    let v3 = v2.replace(
+        "fun keepGoing(): Boolean = true",
+        "fun keepGoing(): Boolean = false",
+    );
+
+    fs::write(&main, v1).expect("write v1");
+    fs::write(&events, "frame\nwait reload\n").expect("write events");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args([
+            "run",
+            "--watch",
+            "--headless",
+            "--events",
+            "events",
+            "main.prism",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn prism --watch");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let stderr = child.stderr.take().expect("stderr");
+
+    let (out_tx, out_rx) = mpsc::channel::<String>();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = BufReader::new(stdout);
+        let mut line = String::new();
+        while buf.read_line(&mut line).unwrap_or(0) > 0 {
+            let _ = out_tx.send(line.clone());
+            line.clear();
+        }
+    });
+
+    let (err_tx, err_rx) = mpsc::channel::<String>();
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = BufReader::new(stderr);
+        let mut line = String::new();
+        let mut full = String::new();
+        while buf.read_line(&mut line).unwrap_or(0) > 0 {
+            full.push_str(&line);
+            let _ = err_tx.send(line.clone());
+            line.clear();
+        }
+        full
+    });
+
+    let wait_stdout = |needle: &str| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            if let Ok(line) = out_rx.recv_timeout(Duration::from_millis(50)) {
+                if line.trim() == needle {
+                    return;
+                }
+            }
+        }
+        panic!("timed out waiting for stdout line `{needle}`");
+    };
+
+    let wait_stderr_substr = |needle: &str, seen: &mut String| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            if seen.contains(needle) {
+                return;
+            }
+            if let Ok(line) = err_rx.recv_timeout(Duration::from_millis(50)) {
+                seen.push_str(&line);
+            }
+        }
+        panic!("timed out waiting for stderr containing `{needle}`; saw:\n{seen}");
+    };
+
+    // Wait for `v1` to enter `runApp` (and settle on `wait reload`), then write `v2` on disk
+    // to trigger a real file-watcher UI layout-change restart into non-UI `main()`.
+    wait_stdout("UI_READY");
+    std::thread::sleep(Duration::from_millis(150));
+    fs::write(&main, v2).expect("write v2");
+
+    // Wait for `v2` to finish doubling and reach the `while (keepGoing())` loop.
+    wait_stdout("WAIT_ON_DEMAND");
+    let mut seen_stderr = String::new();
+    // 1. Mid-run doubling MUST have already reported `main::Node` while `v2` is still running!
+    wait_stderr_substr("main::Node", &mut seen_stderr);
+    assert!(
+        !seen_stderr.contains("watch: main returned"),
+        "doubling cycle report must arrive BEFORE v2 exits:\n{seen_stderr}"
+    );
+
+    // 2. Send `cycles` on stdin WHILE `v2` is spinning in `while (keepGoing())`:
+    //    `wake_for_cycle_check()` must interrupt via `stack::interrupt()`, reporting `main::Peer`
+    //    BEFORE `v2` exits!
+    writeln!(stdin, "cycles").expect("send cycles");
+    stdin.flush().expect("flush cycles");
+    wait_stderr_substr("main::Peer", &mut seen_stderr);
+    assert!(
+        !seen_stderr.contains("watch: main returned"),
+        "on-demand `cycles` must report `main::Peer` mid-loop BEFORE v2 exits:\n{seen_stderr}"
+    );
+
+    // 3. Body-reload `keepGoing()` -> `false` so `v2` exits cleanly.
+    fs::write(&main, v3).expect("write v3");
+    wait_stdout("EXITED");
+    wait_stderr_substr("watch: main returned with status 0", &mut seen_stderr);
+
+    // Close stdin so the watch session ends (or kill cleanly since watcher waits for changes).
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = out_reader.join();
+    let full_stderr = err_reader.join().expect("stderr reader");
+
+    let blocks = extract_cycle_blocks(&full_stderr);
+    assert_eq!(
+        blocks.len(),
+        2,
+        "expected exactly 2 distinct cycle reports (`main::Node` via doubling, `main::Peer` via on-demand):\n{full_stderr}"
+    );
+    assert!(
+        blocks[0].contains("main::Node") && blocks[1].contains("main::Peer"),
+        "unexpected cycle order/contents:\n{full_stderr}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Finding 3 regression: if a doubling/on-demand cycle-check interrupt's first `glue == 0` body
+/// entry executes while `DESTRUCTION.active == true` (inside a `struct` drop hook of a heap
+/// `Rc<T>`), `prism_rt_stack_check_failed` must re-arm the interrupt so the deferred cycle pass
+/// runs at the very next safe `glue == 0` entry after destruction ends.
+#[test]
+fn d2_deferred_cycle_check_inside_drop_hook_fires_at_next_safe_entry() {
+    let _lock = prism_runtime::test_lock();
+    let dir = temp_dir("d2-drop-defer");
+    let main = dir.join("main.prism");
+    fs::write(
+        &main,
+        r#"
+import /prism/collections/mutable_list_of
+
+class Node {
+    var next: Node? = null
+}
+
+class Leaf(val n: Int)
+
+struct Trigger {
+    val n: Int
+}
+
+fun helperInsideDrop(n: Int): Int = n + 1
+
+fun insideDrop() {
+    // Allocate > 1,024 objects while `DESTRUCTION.active == true` (called from `Rc<Trigger>`
+    // destruction), arming the doubling interrupt, and then enter `helperInsideDrop` (`glue == 0`)
+    // BEFORE destruction ends so the first body entry consumes the interrupt and must re-arm it.
+    val tmp: MutableList<Leaf> = mutableListOf()
+    var i = 0
+    while (i < 1100) {
+        tmp.add(Leaf(i))
+        i += 1
+    }
+    val _ = helperInsideDrop(tmp.size)
+}
+
+operator mut fun Trigger.drop() {
+    insideDrop()
+}
+
+fun makeCycle() {
+    val a = Node()
+    val b = Node()
+    a.next = b
+    b.next = a
+}
+
+fun dropTrigger() {
+    val t = Rc(Trigger(1))
+}
+
+fun afterDrop(x: Int): Int = x + 1
+
+fun main() {
+    makeCycle()
+    dropTrigger()
+    // First safe `glue == 0` body entry after `destroy_in_turn` clears `DESTRUCTION.active`:
+    // MUST run the deferred doubling cycle check!
+    val _ = afterDrop(1)
+}
+"#,
+    )
+    .expect("write main.prism");
+
+    // Run in-process with `check_allocations = true`: `finish()` calls `object_report()` (NOT
+    // `report_new_cycles()`), so `cycle_pass_count() >= 1` proves the deferred check actually
+    // fired at `afterDrop` after `Trigger.drop()` finished!
+    let options = prism_cli::RunOptions {
+        check_allocations: true,
+        track_objects: false,
+        ..prism_cli::RunOptions::default()
+    };
+    let compiled = prism_cli::prepare_run(&main, &options).expect("prepare_run");
+    let status = prism_cli::start_run(&compiled, &options, |_, _| {})
+        .expect("start_run")
+        .join()
+        .expect("join");
+    assert_eq!(status, 102, "cycle objects must remain live at exit");
+    assert!(
+        prism_runtime::cycle_pass_count() >= 1,
+        "deferred cycle check consumed inside Trigger.drop() must re-arm and fire at afterDrop(); pass count was {}",
+        prism_runtime::cycle_pass_count()
+    );
+    prism_runtime::clear_tracked_objects();
+    drop(compiled);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Finding 4 regression: calling `exitProcess(status)` in `prism run --watch` must report newly
+/// unreachable cycles on exit, mark the object run quiescent (`run_active = false`), and let
+/// subsequent on-demand `cycles` (`after exit: cycles`) run safely without double-reporting.
+#[test]
+fn d2_watch_exit_process_reports_cycle_and_allows_post_exit_cycles() {
+    let dir = temp_dir("d2-exit-process");
+    let cache = std::env::temp_dir().join(format!(
+        "prism-cycle-reports-shared-cache-{}",
+        std::process::id()
+    ));
+    let main = dir.join("main.prism");
+    let edits_empty = dir.join("empty.edits");
+    let edits_after = dir.join("after.edits");
+    fs::write(
+        &main,
+        r#"
+import /prism/core
+import /prism/system
+
+class Link {
+    var peer: Link? = null
+}
+
+fun leak() {
+    val a = Link()
+    val b = Link()
+    a.peer = b
+    b.peer = a
+}
+
+fun main() {
+    leak()
+    println("exiting")
+    exitProcess(0)
+}
+"#,
+    )
+    .expect("write main.prism");
+    fs::write(&edits_empty, "").expect("write empty.edits");
+    fs::write(&edits_after, "after exit: cycles\n").expect("write after.edits");
+
+    // 1. Plain `--watch` with `exitProcess(0)` and no on-demand command: `stop_program` itself
+    //    must report the unreachable cycle on exit!
+    let out1 = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args(["run", "--watch", "--edits", "empty.edits", "main.prism"])
+        .output()
+        .expect("run prism --watch exitProcess");
+    let stderr1 = String::from_utf8_lossy(&out1.stderr);
+    assert_eq!(out1.status.code(), Some(0), "{stderr1}");
+    assert_eq!(String::from_utf8_lossy(&out1.stdout), "exiting\n");
+    let blocks1 = extract_cycle_blocks(&stderr1);
+    assert_eq!(
+        blocks1.len(),
+        1,
+        "exitProcess(0) in --watch must report the cycle on exit:\n{stderr1}"
+    );
+    assert!(
+        blocks1[0].contains("main::Link") && blocks1[0].contains(".peer ->"),
+        "unexpected cycle report:\n{}",
+        blocks1[0]
+    );
+
+    // 2. With `after exit: cycles`: `stop_program` reported once and marked `run_active = false`,
+    //    so post-exit on-demand `cycles` runs cleanly and does NOT double-report.
+    let out2 = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .env("PRISM_CACHE", &cache)
+        .current_dir(&dir)
+        .args(["run", "--watch", "--edits", "after.edits", "main.prism"])
+        .output()
+        .expect("run prism --watch exitProcess + after exit: cycles");
+    let stderr2 = String::from_utf8_lossy(&out2.stderr);
+    assert_eq!(out2.status.code(), Some(0), "{stderr2}");
+    let blocks2 = extract_cycle_blocks(&stderr2);
+    assert_eq!(
+        blocks2.len(),
+        1,
+        "post-exit on-demand `cycles` after exitProcess(0) must not double-report:\n{stderr2}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

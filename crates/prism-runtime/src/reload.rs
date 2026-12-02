@@ -269,11 +269,31 @@ fn instruction_barrier() {
 /// the loop's next reload point instead, so that a line printed during a pass never applies a
 /// reload in it (D12 of `compose-hot-reload`).
 pub fn apply_now() -> Option<AppliedReload> {
-    crate::stack::take_interrupt();
+    let had_interrupt = crate::stack::take_interrupt();
+    if had_interrupt
+        && crate::object::has_pending_cycle_check()
+        && crate::object::tracking_objects()
+    {
+        crate::stack::interrupt();
+    }
     if reload_policy() == ReloadPolicy::AtReloadPoints {
         return None;
     }
     apply_pending()
+}
+
+/// Resets the reload policy to [`ReloadPolicy::AtNextCall`] with no wake-up callback and
+/// re-enables non-UI live-object doubling, without inspecting or interrupting any pending
+/// reload. Called when a run stops or finishes so a restarted run never inherits a stale UI
+/// reload policy or wake-up callback.
+pub fn reset_policy() {
+    {
+        let mut policy = policy();
+        policy.policy = ReloadPolicy::AtNextCall;
+        policy.wake = None;
+        AT_RELOAD_POINTS.store(false, Ordering::Release);
+    }
+    crate::object::set_doubling_enabled(true);
 }
 
 /// Defers reloads to the reload points the calling frame loop runs (D4 of `hot-reload`): from
@@ -335,6 +355,11 @@ pub(crate) fn wake_for_cycle_check() {
 /// The current policy.
 pub fn reload_policy() -> ReloadPolicy {
     policy().policy
+}
+
+/// Whether a reload request is currently pending (lock-free).
+pub fn has_pending_request() -> bool {
+    REQUESTED.load(Ordering::SeqCst)
 }
 
 /// A frame loop's reload point: applies the pending reload, if any, and reports it. Without
