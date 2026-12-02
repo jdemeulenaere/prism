@@ -1,0 +1,62 @@
+// expect: ok
+// run: 0
+// Assigning `when`, `try`/`catch`, or a block with statements to an inherited generic function
+// property compiles each branch lambda directly in word form and preserves D11 part-closure
+// recognition with zero cycle leaks.
+import /prism/core
+import /prism/core/exceptions
+
+open class OpenGen<T>(var cb: (T) -> Unit)
+
+class SubGen : OpenGen<Int>({}) {
+    var total: Int = 0
+
+    fun installWhen(mode: Int) {
+        this.cb = when (mode) {
+            0 -> ({ x -> total += x })
+            else -> {
+                val factor = 2
+                ({ x -> total += x * factor })
+            }
+        }
+    }
+
+    fun installTry(shouldThrow: Boolean) {
+        this.cb = try {
+            if (shouldThrow) {
+                throw IllegalStateException("boom")
+            }
+            ({ x -> total += x + 1 })
+        } catch (e: IllegalStateException) {
+            ({ x -> total += x + 10 })
+        }
+    }
+
+    fun installBlock(scale: Int) {
+        this.cb = if (scale > 0) {
+            val k = scale + 1
+            ({ x -> total += x * k })
+        } else {
+            ({ x -> total += x })
+        }
+    }
+}
+
+fun runOnce(): Int {
+    val s = SubGen()
+    s.installWhen(0)
+    s.cb(3)
+    s.installWhen(1)
+    s.cb(4)
+    s.installTry(false)
+    s.cb(5)
+    s.installTry(true)
+    s.cb(6)
+    s.installBlock(2)
+    s.cb(7)
+    return s.total
+}
+
+fun main() {
+    println(runOnce())
+}

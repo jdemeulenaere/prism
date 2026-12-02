@@ -811,10 +811,14 @@ impl Validator<'_> {
                                 };
                                 matches!(inner, Type::Class { .. } | Type::Interface { .. })
                             };
+                            let is_nothing_nullable =
+                                matches!(&ty, Type::Nullable(inner) if **inner == Type::Nothing);
                             if !value_ty
                                 .as_ref()
                                 .is_some_and(|value| value.is_word() || object(value))
-                                || !(self.types.has_word_form(&ty) || object(&ty))
+                                || !(self.types.has_word_form(&ty)
+                                    || object(&ty)
+                                    || is_nothing_nullable)
                                 || (safe && !matches!(ty, Type::Nullable(_)))
                             {
                                 let message = format!(

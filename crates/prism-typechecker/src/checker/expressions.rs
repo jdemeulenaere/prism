@@ -212,33 +212,61 @@ impl TypeChecker {
                 result
             });
         }
+        if let ExprKind::When {
+            subject,
+            target,
+            branches,
+        } = &expr.kind
+        {
+            return self.with_origin(origin, |c| {
+                let prev = std::mem::replace(&mut c.parent_consuming, consuming);
+                c.consuming = false;
+                let result = c.counted(expr, |c| {
+                    c.infer_when_expr(
+                        subject.as_deref(),
+                        target.as_deref(),
+                        branches,
+                        WhenUse::CheckInForm { written, erased },
+                        expr.span,
+                    )
+                });
+                c.parent_consuming = prev;
+                result
+            });
+        }
+        if let ExprKind::Try {
+            body,
+            catches,
+            finally,
+        } = &expr.kind
+        {
+            return self.with_origin(origin, |c| {
+                let prev = std::mem::replace(&mut c.parent_consuming, consuming);
+                c.consuming = false;
+                let result = c.counted(expr, |c| {
+                    c.infer_try_expr(
+                        body,
+                        catches,
+                        finally.as_deref(),
+                        TryUse::CheckInForm { written, erased },
+                        expr.span,
+                    )
+                });
+                c.parent_consuming = prev;
+                result
+            });
+        }
         if let ExprKind::Block(block) = &expr.kind {
-            if block.statements.is_empty() {
-                if let Some(tail) = &block.tail {
-                    return self.with_origin(origin, |c| {
-                        let prev = std::mem::replace(&mut c.parent_consuming, consuming);
-                        c.consuming = false;
-                        let result = c.counted(expr, |c| {
-                            c.env.enter_scope();
-                            let tail_id = c.with_consuming(consuming, |c| {
-                                c.check_expr_in_form(tail, written, erased, origin)
-                            });
-                            c.env.exit_scope();
-                            let ty = c.ty(tail_id);
-                            c.add(
-                                ExpressionKind::Block {
-                                    statements: Vec::new(),
-                                    tail: Some(tail_id),
-                                    close_brace: block.close_brace,
-                                },
-                                ty,
-                                expr.span,
-                            )
-                        });
-                        c.parent_consuming = prev;
-                        result
+            if block.tail.is_some() {
+                return self.with_origin(origin, |c| {
+                    let prev = std::mem::replace(&mut c.parent_consuming, consuming);
+                    c.consuming = consuming;
+                    let result = c.counted(expr, |c| {
+                        c.check_block_in_form(block, written, erased, origin)
                     });
-                }
+                    c.parent_consuming = prev;
+                    result
+                });
             }
         }
         let node = self.check_expr_at(expr, written, origin);

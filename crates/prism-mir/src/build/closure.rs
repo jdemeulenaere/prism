@@ -815,6 +815,7 @@ impl Builder<'_> {
         }
 
         let mut lowered = adapter.finish();
+        lowered.is_function_adapter = true;
         if !borrowing {
             lowered.ownership_reason = Some(prism_typed_tree::OwnershipReason {
                 span,
@@ -940,11 +941,6 @@ impl Builder<'_> {
                 span,
             );
             return Operand::Move(Place::local(dest), span);
-        }
-
-        // `Nothing?` holds only `null`.
-        if matches!(to_written, Type::Nullable(inner) if **inner == Type::Nothing) {
-            return Operand::Constant(Constant::Null(to_lowered));
         }
 
         // Widening into `Any` or `Any?` (never narrowing `Any?` to `Any`, and never narrowing to

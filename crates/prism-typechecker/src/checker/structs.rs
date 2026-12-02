@@ -938,6 +938,18 @@ impl TypeChecker {
         if let Some(bound) = self.bound_receiver(target) {
             return self.build_member_access(bound, member, is_safe_nav, span);
         }
+        // A synthesized interface property thunk forwarding to an inherited implementation reads
+        // the implementing supertype directly so supertype declaration order cannot cycle back
+        // into the thunk's own interface table.
+        if let Some((ref thunk_class, ref target_owner, ref target_name)) = self.thunk_target {
+            if target_name == member
+                && matches!(peel_indirection(&self.ty(target)), Type::Class { id, .. } if id == thunk_class)
+            {
+                let target_owner = target_owner.clone();
+                let upcast = self.receiver_upcast_to(target, &target_owner);
+                return self.build_member_access(upcast, member, is_safe_nav, span);
+            }
+        }
         // A property the type inherits is read through the supertype that declares it (D6 of
         // `interfaces-and-inheritance`).
         // A member of a class or interface whose file is not imported: `E4014` at its receiver,

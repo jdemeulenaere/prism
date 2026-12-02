@@ -30,6 +30,9 @@ pub(super) enum WhenUse<'a> {
     Infer,
     /// The value is used, and every branch is checked against the expected type.
     Check(&'a Type),
+    /// The value is used, and every branch is checked against `written` in ABI calling form
+    /// `erased` (D13 of `shared-function-values`).
+    CheckInForm { written: &'a Type, erased: &'a Type },
 }
 
 /// How the value of a `try` is used.
@@ -41,6 +44,9 @@ pub(super) enum TryUse<'a> {
     Infer,
     /// The value is used, and the `try` and `catch` bodies are checked against `expected`.
     Check(&'a Type),
+    /// The value is used, and the `try` and `catch` bodies are checked against `written` in ABI
+    /// calling form `erased` (D13 of `shared-function-values`).
+    CheckInForm { written: &'a Type, erased: &'a Type },
 }
 
 impl TypeChecker {
@@ -518,6 +524,56 @@ impl TypeChecker {
         self.add(kind, result_ty, block.span)
     }
 
+    /// Checks a block whose tail expression is checked against `written` in ABI calling form
+    /// `erased` (D13 of `shared-function-values`), preserving direct word-form lambda compilation
+    /// and part-closure recognition through blocks, `try`, and `catch` bodies.
+    pub(super) fn check_block_in_form(
+        &mut self,
+        block: &Block,
+        written: &Type,
+        erased: &Type,
+        origin: Origin,
+    ) -> ExpressionId {
+        let tail_consuming = std::mem::replace(&mut self.consuming, false);
+        let saved_parent = std::mem::replace(&mut self.parent_consuming, false);
+        self.env.enter_scope();
+        let statements = self.with_origin(Origin::Value, |checker| {
+            let mut statements = Vec::with_capacity(block.statements.len());
+            for statement in &block.statements {
+                checker.check_statement_into(statement, &mut statements);
+            }
+            statements
+        });
+
+        let (tail, result_ty) = match &block.tail {
+            Some(tail) => {
+                let id = self.with_consuming(tail_consuming, |c| {
+                    c.check_expr_in_form(tail, written, erased, origin)
+                });
+                (Some(id), self.ty(id))
+            }
+            None if written != &Type::Unit && written != &Type::Error => {
+                match block.statements.last() {
+                    Some(last) => {
+                        self.report_mismatch(written, Type::Unit, last.span);
+                        (None, Type::Error)
+                    }
+                    None => (None, Type::Unit),
+                }
+            }
+            None => (None, Type::Unit),
+        };
+
+        self.env.exit_scope();
+        self.parent_consuming = saved_parent;
+        let kind = ExpressionKind::Block {
+            statements,
+            tail,
+            close_brace: block.close_brace,
+        };
+        self.add(kind, result_ty, block.span)
+    }
+
     // Also ownership: branches take the consuming mode, and a guard freezes its bindings.
     /// Typechecks a `when`. When its value is used it must be exhaustive (`E4009`), and its
     /// branches either join to a common type (`WhenUse::Infer`) or are each checked against the
@@ -790,30 +846,36 @@ impl TypeChecker {
             for binding in &bindings {
                 self.define_local(binding.symbol(false));
             }
-            let body = if let WhenUse::Check(expected) = use_ {
-                self.with_consuming(branch_consuming, |c| {
+            let body = match use_ {
+                WhenUse::Check(expected) => self.with_consuming(branch_consuming, |c| {
                     c.check_expr_at(&branch.body, expected, branch_origin)
-                })
-            } else {
-                let body = self.with_consuming(branch_consuming, |c| c.infer_expr(&branch.body));
-                let branch_ty = self.ty(body);
-                if value_position && branch_ty != Type::Nothing {
-                    if let Some(current) = &unified_ty {
-                        if let Some(joined) = current.join_in(&branch_ty, &self.types) {
-                            unified_ty = Some(joined);
+                }),
+                WhenUse::CheckInForm { written, erased } => self
+                    .with_consuming(branch_consuming, |c| {
+                        c.check_expr_in_form(&branch.body, written, erased, branch_origin)
+                    }),
+                WhenUse::Statement | WhenUse::Infer => {
+                    let body =
+                        self.with_consuming(branch_consuming, |c| c.infer_expr(&branch.body));
+                    let branch_ty = self.ty(body);
+                    if value_position && branch_ty != Type::Nothing {
+                        if let Some(current) = &unified_ty {
+                            if let Some(joined) = current.join_in(&branch_ty, &self.types) {
+                                unified_ty = Some(joined);
+                            } else {
+                                self.errors.push(TypeError::TypeMismatch {
+                                    expected: current.clone(),
+                                    found: branch_ty.clone(),
+                                    span: branch.span,
+                                    help: None,
+                                });
+                            }
                         } else {
-                            self.errors.push(TypeError::TypeMismatch {
-                                expected: current.clone(),
-                                found: branch_ty.clone(),
-                                span: branch.span,
-                                help: None,
-                            });
+                            unified_ty = Some(branch_ty);
                         }
-                    } else {
-                        unified_ty = Some(branch_ty);
                     }
+                    body
                 }
-                body
             };
             self.env.exit_scope();
             ended.push(self.builder.flow.close());
@@ -931,6 +993,7 @@ impl TypeChecker {
         }
         match use_ {
             WhenUse::Check(expected) => build(self, tree_branches, expected.clone()),
+            WhenUse::CheckInForm { erased, .. } => build(self, tree_branches, erased.clone()),
             _ => {
                 let ty = unified_ty.unwrap_or(Type::Unit);
                 // Each branch is coerced to the join (D6 of `typed-tree`).
@@ -990,6 +1053,25 @@ impl TypeChecker {
                         id = checker.wrap_error(id);
                     } else if found != Type::Error && found != *expected {
                         id = checker.coerce_to(id, expected);
+                    }
+                    id
+                }
+                TryUse::CheckInForm { written, erased } => {
+                    let mut id = checker.with_origin(branch_origin, |c| {
+                        c.with_consuming(branch_consuming, |c| {
+                            c.check_block_in_form(block, written, erased, branch_origin)
+                        })
+                    });
+                    let found = checker.ty(id);
+                    if found != Type::Error && found != *erased {
+                        if found.is_assignable_in(erased, &checker.types) {
+                            id = checker.coerce_to(id, erased);
+                        } else {
+                            checker.with_origin(branch_origin, |c| {
+                                c.report_mismatch(written, found, block.span);
+                            });
+                            id = checker.wrap_error(id);
+                        }
                     }
                     id
                 }
@@ -1222,6 +1304,9 @@ impl TypeChecker {
                 TryUse::Check(expected) if expected != &Type::Nothing => {
                     self.coerce_to(try_id, expected)
                 }
+                TryUse::CheckInForm { erased, .. } if erased != &Type::Nothing => {
+                    self.coerce_to(try_id, erased)
+                }
                 _ => try_id,
             };
         }
@@ -1229,6 +1314,7 @@ impl TypeChecker {
         let result_ty = match use_ {
             TryUse::Statement => Type::Unit,
             TryUse::Check(expected) => expected.clone(),
+            TryUse::CheckInForm { erased, .. } => erased.clone(),
             TryUse::Infer => {
                 let ty = unified_ty.unwrap_or(Type::Nothing);
                 if ty != Type::Error && ty != Type::Nothing {

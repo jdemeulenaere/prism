@@ -4111,6 +4111,7 @@ fn generic_function_direct_lambdas_calls_and_coinciding_forms_emit_no_adapters()
     let directory = single_file(
         "generic_fn_zero_adapter",
         "import /prism/core\n\
+         import /prism/core/exceptions\n\
          open class Base<T>(var onClick: (T) -> Unit)\n\
          class Sub<T>(f: (T) -> Unit) : Base<T>(f)\n\
          class Mapper<A, B>(val f: (A) -> B)\n\
@@ -4122,6 +4123,10 @@ fn generic_function_direct_lambdas_calls_and_coinciding_forms_emit_no_adapters()
              b.onClick(5)\n\
              b.onClick = { n += it * 2 }\n\
              b.onClick(3)\n\
+             b.onClick = when (n) { 11 -> ({ n += it }); else -> ({ n += it * 3 }) }\n\
+             b.onClick(2)\n\
+             b.onClick = try { ({ n += it + 1 }) } catch (e: Exception) { ({ n += it }) }\n\
+             b.onClick(1)\n\
              val m = Mapper<Int, Int> { it + 1 }\n\
              val r = m.f(10)\n\
              val o = Opt<Int> { it + 2 }\n\
@@ -4146,7 +4151,7 @@ fn generic_function_direct_lambdas_calls_and_coinciding_forms_emit_no_adapters()
     );
     let run = prism(&["run", "--check-allocations", "main.prism"], &directory);
     assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
-    assert_eq!(stdout(&run).trim(), "19 11 6");
+    assert_eq!(stdout(&run).trim(), "23 11 6");
 }
 
 /// function-values: D13 adapter closures are emitted once per `(from_form, to_form)` pair in a

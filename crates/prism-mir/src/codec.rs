@@ -2483,6 +2483,7 @@ impl Codec for Body {
             owner,
             is_compose,
             is_part,
+            is_function_adapter,
             type_parameters,
             type_arguments,
             locals,
@@ -2516,6 +2517,7 @@ impl Codec for Body {
         }
         is_compose.encode(encoder);
         is_part.encode(encoder);
+        is_function_adapter.encode(encoder);
         type_parameters.encode(encoder);
         type_arguments.encode(encoder);
         locals.encode(encoder);
@@ -2545,6 +2547,7 @@ impl Codec for Body {
             owner,
             is_compose: decoder.decode()?,
             is_part: decoder.decode()?,
+            is_function_adapter: decoder.decode()?,
             type_parameters: decoder.decode()?,
             type_arguments: decoder.decode()?,
             locals: decoder.decode()?,

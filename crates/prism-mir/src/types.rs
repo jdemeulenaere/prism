@@ -189,6 +189,7 @@ mod tests {
             owner: BodyOwner::Function(DeclarationPath::new("main", "f")),
             is_compose: false,
             is_part: false,
+            is_function_adapter: false,
             explicit_groups: false,
             type_parameters: Vec::new(),
             type_arguments: Vec::new(),

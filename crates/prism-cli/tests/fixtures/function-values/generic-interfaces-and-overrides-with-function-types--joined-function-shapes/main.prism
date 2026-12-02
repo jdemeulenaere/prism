@@ -1,0 +1,109 @@
+// expect: ok
+// run: 0
+// Joining-class thunks for nullable function parameters, function return types, receiver
+// function types, and @Composable methods / @Composable function parameters.
+import /prism/compose/runtime/composition
+import /prism/core
+
+interface Runner<T> {
+    fun runOpt(x: T, f: ((T) -> Int)?): Int
+    fun getter(): (T) -> Int
+    fun optGetter(present: Boolean): ((T) -> Int)?
+}
+
+open class IntRunnerBase {
+    open fun runOpt(x: Int, f: ((Int) -> Int)?): Int = if (f != null) f(x) else -1
+    open fun getter(): (Int) -> Int = { it + 5 }
+    open fun optGetter(present: Boolean): ((Int) -> Int)? =
+        if (present) ({ it * 10 }) else null
+}
+
+class JoinedRunner : IntRunnerBase(), Runner<Int>
+
+class Scope(val tag: Int)
+
+interface Builder<T> {
+    fun build(x: T, block: Scope.(T) -> T): T
+    fun buildZero(block: Scope.() -> T): T
+    fun buildOpt(x: T, block: (Scope.(T) -> T)?): T
+    fun makeBuilder(): Scope.(T) -> T
+}
+
+open class IntBuilderBase {
+    open fun build(x: Int, block: Scope.(Int) -> Int): Int {
+        val s = Scope(10)
+        return s.block(x)
+    }
+    open fun buildZero(block: Scope.() -> Int): Int {
+        val s = Scope(20)
+        return s.block()
+    }
+    open fun buildOpt(x: Int, block: (Scope.(Int) -> Int)?): Int {
+        val s = Scope(30)
+        return if (block != null) block(s, x) else x
+    }
+    open fun makeBuilder(): Scope.(Int) -> Int = { n -> tag + n }
+}
+
+class JoinedBuilder : IntBuilderBase(), Builder<Int>
+
+interface Renderer<T> {
+    @Composable
+    fun render(x: T, body: @Composable (T) -> Unit)
+
+    @Composable
+    fun renderOpt(x: T, body: (@Composable (T) -> Unit)?)
+
+    fun makeRenderer(): @Composable (T) -> Unit
+}
+
+open class IntRendererBase {
+    @Composable
+    open fun render(x: Int, body: @Composable (Int) -> Unit) {
+        body(x)
+    }
+
+    @Composable
+    open fun renderOpt(x: Int, body: (@Composable (Int) -> Unit)?) {
+        if (body != null) {
+            body(x)
+        } else {
+            println("none")
+        }
+    }
+
+    open fun makeRenderer(): @Composable (Int) -> Unit = { n -> println("made:$n") }
+}
+
+class JoinedRenderer : IntRendererBase(), Renderer<Int>
+
+fun main() {
+    val r: Runner<Int> = JoinedRunner()
+    println(r.runOpt(7, null))
+    println(r.runOpt(7) { it + 10 })
+    val g = r.getter()
+    println(g(4))
+    val og1 = r.optGetter(true)
+    val og2 = r.optGetter(false)
+    println(if (og1 != null) og1(3) else -1)
+    println(if (og2 != null) og2(3) else -1)
+
+    val b: Builder<Int> = JoinedBuilder()
+    println(b.build(6) { n -> tag + n })
+    println(b.buildZero { tag + 1 })
+    println(b.buildOpt(4, null))
+    println(b.buildOpt(4) { n -> tag + n })
+    val mb = b.makeBuilder()
+    val s = Scope(100)
+    println(s.mb(23))
+
+    val ren: Renderer<Int> = JoinedRenderer()
+    val made = ren.makeRenderer()
+    val comp = composition {
+        ren.render(55) { n -> println("render:$n") }
+        ren.renderOpt(66, null)
+        ren.renderOpt(66) { n -> println("opt:$n") }
+        made(77)
+    }
+    comp.recompose()
+}

@@ -288,11 +288,6 @@ impl TypeChecker {
             return value;
         }
         // Another class's parameter is the same word (D11): an upcast that changes no bit.
-        let nothing = matches!(target, Type::Nullable(inner) if **inner == Type::Nothing);
-        // `Nothing?` is read as the word, of which it is the null alone.
-        if nothing {
-            return value;
-        }
         if is_class_word(target) {
             // The word is read as a value: a place is shared.
             let value = if self.builder.kind(value).is_place() {
@@ -583,12 +578,43 @@ pub(super) fn crosses_form(conventional: &Type, written: &Type) -> bool {
             && !same_calling_form(conventional, written))
 }
 
+/// The accessor function type of a class/interface property for table key `key` (`name` for the
+/// getter, `name#set` for the setter).
+fn property_accessor_type(property: &super::classes::Property, key: &str) -> Option<Type> {
+    if key.ends_with(prism_ast::decl::SETTER_SUFFIX) {
+        if !property.is_var {
+            return None;
+        }
+        property
+            .setter
+            .as_ref()
+            .map(|setter| setter.symbol.ty())
+            .or_else(|| {
+                property
+                    .ty
+                    .clone()
+                    .map(|ty| Type::function(false, vec![ty], Type::Unit))
+            })
+    } else {
+        property
+            .getter
+            .as_ref()
+            .map(|getter| getter.symbol.ty())
+            .or_else(|| {
+                property
+                    .ty
+                    .clone()
+                    .map(|ty| Type::function(false, Vec::new(), ty))
+            })
+    }
+}
+
 impl TypeChecker {
-    /// The type of the member function keyed `key` that the class or interface `owner`
+    /// The type of the member keyed `key` that the class or interface `owner`
     /// declares, as its overrides see it: its form once [`TypeChecker::give_override_forms`]
     /// has run for `owner`. Read from the members this file registered, or from the entry of
-    /// a class it knows for its contents alone. `Some(None)` for a member that is not a
-    /// function; `None` when `owner` declares nothing under `key`.
+    /// a class it knows for its contents alone. `Some(None)` for a member without a known
+    /// accessor type; `None` when `owner` declares nothing under `key`.
     fn declared_member_type(&self, owner: &NominalId, key: &str) -> Option<Option<Type>> {
         if let Some(member) = self
             .classes
@@ -597,7 +623,7 @@ impl TypeChecker {
         {
             return Some(match member {
                 super::classes::Member::Function(function) => Some(function.extension.symbol.ty()),
-                _ => None,
+                super::classes::Member::Property(property) => property_accessor_type(property, key),
             });
         }
         let (ty, _) = self.hidden_member_signatures.get(owner)?.get(key)?;
@@ -980,6 +1006,7 @@ fn written_type(ty: &Type, span: Span) -> prism_ast::types::Type {
         }
         Type::Unit => Written::new(TypeKind::Unit, span),
         Type::Bool => Written::named("Boolean", span),
+        Type::Parameter(p) if p.is_star() => Written::new(TypeKind::Star, span),
         other => Written::named(other.to_string(), span),
     }
 }
@@ -1058,31 +1085,44 @@ fn thunk_convert_expr(
     }
     if let (
         Type::Fn {
+            receiver: from_receiver,
             params: fp,
             ret: fr,
             ..
         },
         Type::Fn {
+            receiver: to_receiver,
             params: tp,
             ret: tr,
             ..
         },
     ) = (from, to)
     {
-        if fp.len() == tp.len() {
+        if *from_receiver == *to_receiver && fp.len() == tp.len() {
             let fn_name = format!("t#f{}", depth);
             let needs_bind = !matches!(expr.kind, ExprKind::Ident(_));
             let callee_name = match &expr.kind {
                 ExprKind::Ident(name) => name.clone(),
                 _ => fn_name.clone(),
             };
-            let mut closure_params = Vec::with_capacity(tp.len());
-            let mut call_args = Vec::with_capacity(tp.len());
-            for (i, (from_p, to_p)) in tp.iter().zip(fp.iter()).enumerate() {
+            let is_receiver = *to_receiver && !tp.is_empty();
+            let param_start = usize::from(is_receiver);
+            let explicit_count = tp.len() - param_start;
+            let mut closure_params = Vec::with_capacity(explicit_count);
+            let mut call_args = Vec::with_capacity(explicit_count);
+            // When `is_receiver` is true, `params[0]` is `this` inside the receiver lambda.
+            // Calling `callee_name(arg1, ...)` with `explicit_count` arguments (`fp.len() - 1`)
+            // routes through `calls.rs::call_receiver_value_with_this`, forwarding `this`
+            // (shared or mutable) as the receiver automatically.
+            for (i, (from_p, to_p)) in tp[param_start..]
+                .iter()
+                .zip(fp[param_start..].iter())
+                .enumerate()
+            {
                 let p_name = format!("a{}_{}", depth, i);
                 closure_params.push(ClosureParameter {
                     name: p_name.clone(),
-                    ty: None,
+                    ty: Some(written_type(from_p, span)),
                     span,
                     destructured: None,
                 });
@@ -1113,7 +1153,7 @@ fn thunk_convert_expr(
             let closure = Expr::new(
                 ExprKind::Closure {
                     params: closure_params,
-                    arrow: (!tp.is_empty()).then_some(span),
+                    arrow: (explicit_count > 0).then_some(span),
                     body: Block {
                         statements: Vec::new(),
                         tail: Some(Box::new(body_tail)),
@@ -1123,21 +1163,38 @@ fn thunk_convert_expr(
                 },
                 span,
             );
-            if needs_bind {
-                let let_stmt = Statement::new(
+            // Inside any synthesized `Block` or nested position (`needs_bind || depth > 0`), bind
+            // the closure to an explicitly typed `val` so `check_expr` sees the exact `to` type
+            // (preserving `is_compose`, `receiver`, parameter types, and return coercions).
+            if needs_bind || depth > 0 {
+                let mut statements = Vec::new();
+                if needs_bind {
+                    statements.push(Statement::new(
+                        StatementKind::Local {
+                            is_var: false,
+                            name: fn_name,
+                            ty: None,
+                            initializer: expr,
+                            delegate: None,
+                        },
+                        span,
+                    ));
+                }
+                let result_name = format!("t#r{}", depth);
+                statements.push(Statement::new(
                     StatementKind::Local {
                         is_var: false,
-                        name: fn_name,
-                        ty: None,
-                        initializer: expr,
+                        name: result_name.clone(),
+                        ty: Some(written_type(to, span)),
+                        initializer: closure,
                         delegate: None,
                     },
                     span,
-                );
+                ));
                 return Expr::new(
                     ExprKind::Block(Block {
-                        statements: vec![let_stmt],
-                        tail: Some(Box::new(closure)),
+                        statements,
+                        tail: Some(Box::new(Expr::new(ExprKind::Ident(result_name), span))),
                         span,
                         close_brace: span,
                     }),
@@ -1150,13 +1207,51 @@ fn thunk_convert_expr(
     expr
 }
 
+/// Whether the lowered member form `implemented` already matches `introduced` without needing
+/// a joining-class thunk: an un-inferred expression body (`Type::Error`) matches a concrete
+/// non-word, non-function position (such as `Unit` on `override fun add(i: Int, e: Int) = ...`),
+/// while word and function positions still require exact matches.
+fn same_member_form(implemented: &Type, introduced: &Type) -> bool {
+    match (implemented, introduced) {
+        (Type::Error, other) if !other.is_word() && !other.is_function_value() => true,
+        (
+            Type::Fn {
+                is_compose: ic,
+                receiver: ir,
+                params: ip,
+                ret: iret,
+            },
+            Type::Fn {
+                is_compose: jc,
+                receiver: jr,
+                params: jp,
+                ret: jret,
+            },
+        ) => {
+            ic == jc
+                && ir == jr
+                && ip.len() == jp.len()
+                && ip.iter().zip(jp).all(|(a, b)| same_member_form(a, b))
+                && same_member_form(iret, jret)
+        }
+        _ => implemented == introduced,
+    }
+}
+
 impl TypeChecker {
     /// The signature, in its machine form, with which the class or interface `owner`
-    /// declares the member function named `name`.
+    /// declares the member keyed `key` (function, property getter, or property `#set`).
     fn member_form(&self, owner: &NominalId, key: &str) -> Option<Type> {
-        match self.classes.get(owner)?.members.get(key)? {
-            super::classes::Member::Function(function) => {
+        let info = self.classes.get(owner)?;
+        let prop_name = key
+            .strip_suffix(prism_ast::decl::SETTER_SUFFIX)
+            .unwrap_or(key);
+        match info.members.get(prop_name)? {
+            super::classes::Member::Function(function) if prop_name == key => {
                 Some(machine_form(&function.extension.symbol.ty()))
+            }
+            super::classes::Member::Property(property) => {
+                property_accessor_type(property, key).map(|ty| machine_form(&ty))
             }
             _ => None,
         }
@@ -1168,7 +1263,7 @@ impl TypeChecker {
         let declares = |candidate: &NominalId| {
             self.classes
                 .get(candidate)
-                .is_some_and(|info| info.members.contains_key(key))
+                .is_some_and(|info| super::inheritance::member_with_key(info, key).is_some())
         };
         if declares(interface) {
             return Some(interface.clone());
@@ -1198,7 +1293,7 @@ impl TypeChecker {
             self.known_member_form(&owner, key),
             self.known_member_form(introducer, key),
         ) {
-            (Some(implemented), Some(introduced)) => implemented != introduced,
+            (Some(implemented), Some(introduced)) => !same_member_form(&implemented, &introduced),
             _ => false,
         }
     }
@@ -1242,9 +1337,6 @@ impl TypeChecker {
         let mut thunks: Vec<(String, NominalId)> = Vec::new();
         for interface in self.types.implemented_interfaces(id) {
             for key in self.types.interface_table(&interface) {
-                if !key.ends_with("()") {
-                    continue;
-                }
                 let Some(introducer) = self.interface_introducer(&interface, &key) else {
                     continue;
                 };
@@ -1331,25 +1423,13 @@ impl TypeChecker {
         index: usize,
     ) -> Option<PendingThunk> {
         use prism_ast::expr::{CallArg, Expr, ExprKind};
-        let name = prism_typed_tree::hierarchy::member_symbol(key);
-        let super::classes::Member::Function(declared) =
-            self.classes.get(introducer)?.members.get(key)?
-        else {
-            return None;
-        };
-        let Type::Fn { params, ret, .. } = declared.extension.symbol.ty() else {
-            return None;
-        };
+        use prism_ast::statement::{Block, Statement, StatementKind};
+        let member = super::inheritance::member_with_key(self.classes.get(introducer)?, key)?;
         let arguments = self
             .types
             .supertype_arguments(id, introducer)
             .map(|arguments| arguments.as_ref().clone())
             .unwrap_or_default();
-        let given: Vec<Type> = params
-            .iter()
-            .map(|param| param.substitute(&arguments))
-            .collect();
-        let given_ret = ret.substitute(&arguments);
         // A position of its own, past any source text, so that its item is its own.
         let start = THUNK_POSITIONS + index;
         let span = Span {
@@ -1357,43 +1437,6 @@ impl TypeChecker {
             end: start,
             line: 1,
             column: 1,
-        };
-        let mut thunk_params = Vec::new();
-        let mut call_args = Vec::new();
-        for (index, (param, given)) in params.iter().zip(&given).enumerate() {
-            let parameter = format!("value{}", index);
-            let declared_ty = if is_generic_function_position(param) {
-                erased_member_type(param, &arguments)
-            } else if (is_word_position(param) || param.is_word()) && !is_word_position(given) {
-                nullable_any()
-            } else {
-                given.clone()
-            };
-            thunk_params.push(prism_ast::Param {
-                annotations: Vec::new(),
-                name: parameter.clone(),
-                ty: written_type(&declared_ty, span),
-                inline_modifier: prism_ast::InlineModifier::None,
-                default_value: None,
-                is_vararg: false,
-                span,
-            });
-            let read = Expr::new(ExprKind::Ident(parameter), span);
-            let value = thunk_convert_expr(read, &declared_ty, given, 0, span);
-            call_args.push(CallArg {
-                name: None,
-                value,
-                span,
-                is_trailing_lambda: false,
-                is_spread: false,
-            });
-        }
-        let ret_ty = if is_generic_function_position(&ret) {
-            erased_member_type(&ret, &arguments)
-        } else if is_word_position(&ret) || ret.is_word() {
-            nullable_any()
-        } else {
-            given_ret.clone()
         };
         // A generic class's thunk takes its receiver with the class's own type parameters
         // (`C<T, ...>`), so its body checks once over words with `T` in scope, just as the
@@ -1412,26 +1455,185 @@ impl TypeChecker {
             ),
             _ => return None,
         };
+        let (is_compose, thunk_params, ret_ty, body, target_member) = match member {
+            super::classes::Member::Function(declared) => {
+                let name = prism_typed_tree::hierarchy::member_symbol(key);
+                let Type::Fn {
+                    is_compose,
+                    params,
+                    ret,
+                    ..
+                } = declared.extension.symbol.ty()
+                else {
+                    return None;
+                };
+                let given: Vec<Type> = params
+                    .iter()
+                    .map(|param| param.substitute(&arguments))
+                    .collect();
+                let given_ret = ret.substitute(&arguments);
+                let mut thunk_params = Vec::new();
+                let mut call_args = Vec::new();
+                for (index, (param, given)) in params.iter().zip(&given).enumerate() {
+                    let parameter = format!("value{}", index);
+                    let declared_ty = if is_generic_function_position(param) {
+                        erased_member_type(param, &arguments)
+                    } else if (is_word_position(param) || param.is_word())
+                        && !is_word_position(given)
+                    {
+                        nullable_any()
+                    } else {
+                        given.clone()
+                    };
+                    thunk_params.push(prism_ast::Param {
+                        annotations: Vec::new(),
+                        name: parameter.clone(),
+                        ty: written_type(&declared_ty, span),
+                        inline_modifier: prism_ast::InlineModifier::None,
+                        default_value: None,
+                        is_vararg: false,
+                        span,
+                    });
+                    let read = Expr::new(ExprKind::Ident(parameter), span);
+                    let value = thunk_convert_expr(read, &declared_ty, given, 0, span);
+                    call_args.push(CallArg {
+                        name: None,
+                        value,
+                        span,
+                        is_trailing_lambda: false,
+                        is_spread: false,
+                    });
+                }
+                let ret_ty = if is_generic_function_position(&ret) {
+                    erased_member_type(&ret, &arguments)
+                } else if is_word_position(&ret) || ret.is_word() {
+                    nullable_any()
+                } else {
+                    given_ret.clone()
+                };
+                let call = Expr::new(
+                    ExprKind::Call {
+                        callee: Box::new(Expr::new(ExprKind::Ident(name.to_string()), span)),
+                        type_arguments: Vec::new(),
+                        args: call_args,
+                    },
+                    span,
+                );
+                let body_expr = thunk_convert_expr(call, &given_ret, &ret_ty, 100, span);
+                (
+                    is_compose,
+                    thunk_params,
+                    ret_ty,
+                    prism_ast::FunctionBody::Expr(body_expr),
+                    name.to_string(),
+                )
+            }
+            super::classes::Member::Property(declared) => {
+                let is_setter = key.ends_with(prism_ast::decl::SETTER_SUFFIX);
+                let prop_name = key
+                    .strip_suffix(prism_ast::decl::SETTER_SUFFIX)
+                    .unwrap_or(key);
+                if is_setter {
+                    let param = declared
+                        .setter
+                        .as_ref()
+                        .and_then(|s| match s.symbol.ty() {
+                            Type::Fn { params, .. } => params.into_iter().next(),
+                            _ => None,
+                        })
+                        .or_else(|| declared.ty.clone())?;
+                    let given = param.substitute(&arguments);
+                    let declared_ty = if is_generic_function_position(&param) {
+                        erased_member_type(&param, &arguments)
+                    } else if (is_word_position(&param) || param.is_word())
+                        && !is_word_position(&given)
+                    {
+                        nullable_any()
+                    } else {
+                        given.clone()
+                    };
+                    let parameter = "value0".to_string();
+                    let thunk_params = vec![prism_ast::Param {
+                        annotations: Vec::new(),
+                        name: parameter.clone(),
+                        ty: written_type(&declared_ty, span),
+                        inline_modifier: prism_ast::InlineModifier::None,
+                        default_value: None,
+                        is_vararg: false,
+                        span,
+                    }];
+                    let read = Expr::new(ExprKind::Ident(parameter), span);
+                    let converted = thunk_convert_expr(read, &declared_ty, &given, 0, span);
+                    let assign = Statement::new(
+                        StatementKind::Assign {
+                            target: Expr::new(
+                                ExprKind::MemberAccess {
+                                    target: Box::new(Expr::new(ExprKind::This, span)),
+                                    member: prop_name.to_string(),
+                                    is_safe_nav: false,
+                                },
+                                span,
+                            ),
+                            value: converted,
+                        },
+                        span,
+                    );
+                    let body = prism_ast::FunctionBody::Block(Block {
+                        statements: vec![assign],
+                        tail: None,
+                        span,
+                        close_brace: span,
+                    });
+                    (false, thunk_params, Type::Unit, body, prop_name.to_string())
+                } else {
+                    let (is_compose, ret) = declared
+                        .getter
+                        .as_ref()
+                        .and_then(|g| match g.symbol.ty() {
+                            Type::Fn {
+                                is_compose, ret, ..
+                            } => Some((is_compose, *ret)),
+                            _ => None,
+                        })
+                        .or_else(|| declared.ty.clone().map(|ty| (false, ty)))?;
+                    let given_ret = ret.substitute(&arguments);
+                    let ret_ty = if is_generic_function_position(&ret) {
+                        erased_member_type(&ret, &arguments)
+                    } else if is_word_position(&ret) || ret.is_word() {
+                        nullable_any()
+                    } else {
+                        given_ret.clone()
+                    };
+                    let read = Expr::new(
+                        ExprKind::MemberAccess {
+                            target: Box::new(Expr::new(ExprKind::This, span)),
+                            member: prop_name.to_string(),
+                            is_safe_nav: false,
+                        },
+                        span,
+                    );
+                    let body_expr = thunk_convert_expr(read, &given_ret, &ret_ty, 100, span);
+                    (
+                        is_compose,
+                        Vec::new(),
+                        ret_ty,
+                        prism_ast::FunctionBody::Expr(body_expr),
+                        prop_name.to_string(),
+                    )
+                }
+            }
+        };
         let target_owner = match self.types.implementation(id, key) {
             prism_typed_tree::hierarchy::Implementation::Declared(owner) if owner != *id => {
-                Some((id.clone(), owner, name.to_string()))
+                Some((id.clone(), owner, target_member))
             }
             _ => None,
         };
-        let call = Expr::new(
-            ExprKind::Call {
-                callee: Box::new(Expr::new(ExprKind::Ident(name.to_string()), span)),
-                type_arguments: Vec::new(),
-                args: call_args,
-            },
-            span,
-        );
-        let body_expr = thunk_convert_expr(call, &given_ret, &ret_ty, 100, span);
         let declaration = prism_ast::FunctionDecl {
             annotations: Vec::new(),
             context: None,
             visibility: prism_ast::Visibility::Public,
-            is_compose: false,
+            is_compose,
             is_inline: false,
             is_operator: false,
             receiver: Some(Box::new(prism_ast::Receiver {
@@ -1447,7 +1649,7 @@ impl TypeChecker {
             type_parameters: Vec::new(),
             params: thunk_params,
             return_type: Some(written_type(&ret_ty, span)),
-            body: Some(prism_ast::FunctionBody::Expr(body_expr)),
+            body: Some(body),
             library: None,
             span,
         };

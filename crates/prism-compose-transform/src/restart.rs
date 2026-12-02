@@ -172,6 +172,7 @@ pub(crate) fn restart_body(
         owner: BodyOwner::Restart { function },
         is_compose: false,
         is_part: false,
+        is_function_adapter: false,
         explicit_groups: false,
         type_parameters: original.type_parameters.clone(),
         type_arguments: Vec::new(),

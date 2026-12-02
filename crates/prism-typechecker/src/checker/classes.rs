@@ -1723,7 +1723,7 @@ impl TypeChecker {
                     (
                         abi_function_key(class, member, &parameters),
                         (
-                            Type::function(false, params, ret),
+                            Type::function(member.is_compose, params, ret),
                             member.modifiers.is_override,
                         ),
                     )
@@ -1735,19 +1735,14 @@ impl TypeChecker {
                     .as_ref()
                     .map(|ty| type_from_abi(ty, &class_parameters))
                 {
-                    let through_accessors = interface || property.is_overridable();
-                    let default_getter = property.default_getter && !through_accessors;
-                    let default_setter = property.default_setter && !through_accessors;
-                    if !default_getter {
-                        signatures.insert(
-                            property.name.clone(),
-                            (
-                                Type::function(property.compose_getter, Vec::new(), ty.clone()),
-                                property.modifiers.is_override,
-                            ),
-                        );
-                    }
-                    if property.is_var && !default_setter {
+                    signatures.insert(
+                        property.name.clone(),
+                        (
+                            Type::function(property.compose_getter, Vec::new(), ty.clone()),
+                            property.modifiers.is_override,
+                        ),
+                    );
+                    if property.is_var {
                         signatures.insert(
                             format!("{}{}", property.name, SETTER_SUFFIX),
                             (

@@ -229,6 +229,10 @@ pub struct Body {
     /// Whether the body is a part closure (D11 of `shared-function-values`, D-024): allocated
     /// on the heap with `PART_BIT` + `PART_FLAG`, capture 0 being its uncounted owner.
     pub is_part: bool,
+    /// Whether the body is a compiler-synthesized function-form adapter closure (D13 of
+    /// `shared-function-values`), whether file-level (`BodyOwner::FunctionAdapter`) or per-body
+    /// polymorphic (`BodyOwner::Closure` inside a generic function).
+    pub is_function_adapter: bool,
     /// Whether the body is a composable annotated `@ExplicitGroupsComposable`, which the
     /// compose transform gives no group of its own, no kept parameters, no skipping and no
     /// restart function (D5 of `compose-library-in-prism`).

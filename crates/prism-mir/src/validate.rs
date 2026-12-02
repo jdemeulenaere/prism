@@ -1516,7 +1516,9 @@ impl Validator<'_> {
             }
             Rvalue::Unbox(operand) | Rvalue::UnboxOrNull(operand) => {
                 let safe = matches!(rvalue, Rvalue::UnboxOrNull(_));
-                if !(ty.has_word_form() || self.is_object_word(ty))
+                let is_nothing_nullable =
+                    matches!(ty, Type::Nullable(inner) if **inner == Type::Nothing);
+                if !(ty.has_word_form() || self.is_object_word(ty) || is_nothing_nullable)
                     || (safe && !matches!(ty, Type::Nullable(_)))
                 {
                     self.report(format!("{} unboxes into a {}", at, ty));

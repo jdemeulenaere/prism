@@ -1,0 +1,5 @@
+package app
+
+public interface Callback<T> {
+    var onEvent: (T) -> Unit
+}

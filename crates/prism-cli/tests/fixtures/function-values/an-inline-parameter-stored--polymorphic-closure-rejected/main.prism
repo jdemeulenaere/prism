@@ -1,0 +1,8 @@
+// expect: E5007
+// A user-written closure capturing an inline parameter inside a polymorphic inline function is
+// still rejected with E5007 (only compiler-synthesized borrowing adapters may forward it).
+class Box<T>(val value: T) {
+    inline fun apply(f: (T) -> T): T = f(value)
+}
+
+inline fun <T : Any?> badApply(b: Box<T>, f: (T) -> T): T = b.apply { x -> f(x) }

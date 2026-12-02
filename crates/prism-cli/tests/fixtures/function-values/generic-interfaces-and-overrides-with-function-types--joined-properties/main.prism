@@ -1,0 +1,104 @@
+// expect: ok
+// run: 0
+// Joining classes satisfying generic interface properties (val and var, function-typed and
+// plain T, from concrete superclasses and concrete interfaces, in either supertype order)
+// synthesize getter and setter thunks so no raw/tagged mismatch or SIGSEGV occurs.
+import /prism/core
+import /prism/core/exceptions
+
+interface Callback<T> {
+    val onEvent: (T) -> Unit
+}
+
+interface VarCallback<T> {
+    var onEvent: (T) -> Unit
+}
+
+interface IntCbI {
+    val onEvent: (Int) -> Unit
+        get() = { println(it) }
+}
+
+open class IntBase(open val onEvent: (Int) -> Unit)
+
+open class IntFinalBase(val onEvent: (Int) -> Unit)
+
+open class IntVarBase {
+    open var onEvent: (Int) -> Unit = { println(it) }
+}
+
+class JoinedInt(f: (Int) -> Unit) : IntBase(f), Callback<Int>
+
+class JoinedFinalInt(f: (Int) -> Unit) : IntFinalBase(f), Callback<Int>
+
+class JoinedVarInt : IntVarBase(), VarCallback<Int>
+
+class JoinedVarIntRev : VarCallback<Int>, IntVarBase()
+
+class Dual : IntCbI, Callback<Int>
+
+class DualRev : Callback<Int>, IntCbI
+
+interface HasVal<T> {
+    val value: T
+}
+
+interface HasVar<T> {
+    var value: T
+}
+
+open class IntValBase(open val value: Int)
+
+open class IntVarValBase(open var value: Int)
+
+class JoinedVal(v: Int) : IntValBase(v), HasVal<Int>
+
+class JoinedVarVal(v: Int) : IntVarValBase(v), HasVar<Int>
+
+fun main() {
+    val j1 = JoinedInt { println(it + 1) }
+    val c1: Callback<Int> = j1
+    c1.onEvent(41)
+
+    val jf = JoinedFinalInt { println(it + 2) }
+    val cf: Callback<Int> = jf
+    cf.onEvent(40)
+
+    val d1 = Dual()
+    val g1: Callback<Int> = d1
+    g1.onEvent(42)
+
+    val d2 = DualRev()
+    val g2: Callback<Int> = d2
+    g2.onEvent(43)
+
+    val jv = JoinedVarInt()
+    val cbv: VarCallback<Int> = jv
+    cbv.onEvent = { println(it * 2) }
+    jv.onEvent(8)
+    cbv.onEvent(9)
+
+    val jvr = JoinedVarIntRev()
+    val cbvr: VarCallback<Int> = jvr
+    cbvr.onEvent = { println(it * 3) }
+    jvr.onEvent(5)
+    cbvr.onEvent(6)
+
+    val hv: HasVal<Int> = JoinedVal(77)
+    println(hv.value)
+
+    val jvv = JoinedVarVal(10)
+    val hvv: HasVar<Int> = jvv
+    println(hvv.value)
+    hvv.value = 99
+    println(jvv.value)
+    println(hvv.value)
+
+    val raw: HasVar<Any?> = jvv as HasVar<Any?>
+    try {
+        raw.value = "oops" + "!"
+        println("unreachable")
+    } catch (e: ClassCastException) {
+        println("caught")
+    }
+}

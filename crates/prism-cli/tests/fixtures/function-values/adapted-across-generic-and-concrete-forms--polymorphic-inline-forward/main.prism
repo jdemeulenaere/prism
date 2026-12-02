@@ -1,0 +1,21 @@
+// expect: ok
+// run: 0
+// Polymorphic inline fun forwarding an inline parameter to a generic class's inline member
+// compiles its borrowing adapter cleanly and executes with zero leaks across concrete and word types.
+import /prism/core
+
+class Box<T>(val value: T) {
+    inline fun apply(f: (T) -> T): T = f(value)
+}
+
+inline fun <T : Any?> inlineApply(b: Box<T>, f: (T) -> T): T = b.apply(f)
+
+inline fun <T : Any?> doubleApply(b: Box<T>, f: (T) -> T): T = inlineApply(b, f)
+
+fun main() {
+    println(inlineApply(Box(10)) { it * 2 })
+    println(doubleApply(Box(7L)) { it + 3L })
+    println(inlineApply(Box("hi" + "!")) { it + "?" })
+    val anyBox = Box<Any?>("ok" + "!")
+    println(inlineApply(anyBox) { it })
+}

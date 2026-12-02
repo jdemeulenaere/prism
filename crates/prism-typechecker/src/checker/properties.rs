@@ -56,6 +56,30 @@ impl TypeChecker {
             );
         }
         let (base_id, writable) = self.infer_place(base);
+        // A synthesized interface setter thunk forwarding to an inherited implementation writes
+        // to the implementing supertype directly so supertype declaration order cannot cycle back
+        // into the thunk's own interface table.
+        if let Some((ref thunk_class, ref target_owner, ref target_name)) = self.thunk_target {
+            if target_name == member
+                && matches!(peel_indirection(&self.ty(base_id)), Type::Class { id, .. } if id == thunk_class)
+            {
+                let target_owner = target_owner.clone();
+                let upcast = self.receiver_upcast_to(base_id, &target_owner);
+                let reached = peel_indirection(&self.ty(upcast)).clone();
+                let Some(setter) = self.property_setter(&reached, member, span) else {
+                    self.preinferred_places
+                        .insert(base as *const Expr as usize, (upcast, true, writable));
+                    return None;
+                };
+                let setter_member = setter_name(member);
+                let base_place = self.peel_indirection_nodes(upcast);
+                let receiver = self.accessor_receiver(&setter, base_place);
+                let call =
+                    self.call_setter(&setter, &setter_member, &reached, receiver, value, span);
+                let kind = TreeStatementKind::Expression { value: call };
+                return Some(self.builder.add_statement(kind, span));
+            }
+        }
         // A member of a narrowed path or a bounded type parameter (D10 of
         // `class-constructors-and-overloads`, D6 of `generic-classes`).
         let narrowed = self.read_as_type_with_member(base_id, member);

@@ -1,0 +1,22 @@
+// expect: ok
+// run: 0
+// entry: app/main.prism
+// A subclass in another file overriding a generic interface property inherited through an
+// unimported intermediate class (exercising `declared_member_type` on hidden `Member::Property`).
+package app
+
+import /prism/core
+import sub
+
+class Leaf : SubMid() {
+    override var onEvent: (Int) -> Unit = { n -> println(n * 10) }
+}
+
+fun main() {
+    val leaf = Leaf()
+    callThrough(leaf, 4)
+    leaf.onEvent(5)
+    replaceThrough(leaf) { n -> println(n + 100) }
+    callThrough(leaf, 6)
+    leaf.onEvent(7)
+}

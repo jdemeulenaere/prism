@@ -664,6 +664,7 @@ impl<'a> Builder<'a> {
             owner: self.owner,
             is_compose: self.is_compose,
             is_part: self.is_part,
+            is_function_adapter: false,
             explicit_groups: self.explicit_groups,
             type_parameters: self.type_parameters,
             type_arguments: Vec::new(),

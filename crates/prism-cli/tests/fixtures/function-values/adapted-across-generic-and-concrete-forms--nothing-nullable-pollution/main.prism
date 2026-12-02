@@ -1,0 +1,70 @@
+// expect: ok
+// run: 0
+// Generic classes instantiated at `Nothing?` accept `null` cleanly and raise ClassCastException
+// (with zero leaks) when a polluted non-null value crosses either an adapter or a direct word read.
+import /prism/core
+import /prism/core/exceptions
+
+class Box<T>(val onClick: (T) -> Unit)
+
+class Producer<T>(val item: T, val make: () -> T) {
+    fun produce(): T = item
+}
+
+fun main() {
+    val cleanBox = Box<Nothing?> { x -> println(x == null) }
+    cleanBox.onClick(null)
+
+    val cleanProd = Producer<Nothing?>(null) { null }
+    val directClean: Nothing? = cleanProd.produce()
+    println(directClean == null)
+    val cleanFn: () -> Nothing? = cleanProd.make
+    println(cleanFn() == null)
+
+    val typedHandler: (Nothing?) -> Unit = { x -> println(x == null) }
+    val rawBox: Box<Any?> = Box<Nothing?>(typedHandler) as Box<Any?>
+    rawBox.onClick(null)
+    try {
+        rawBox.onClick(42)
+        println("unreachable1")
+    } catch (e: ClassCastException) {
+        println("box-int-caught")
+    }
+    try {
+        rawBox.onClick("polluted" + "!")
+        println("unreachable2")
+    } catch (e: ClassCastException) {
+        println("box-str-caught")
+    }
+
+    val pollutedInt: Producer<Nothing?> = Producer<Any?>(42) { 42 } as Producer<Nothing?>
+    try {
+        val r: Nothing? = pollutedInt.produce()
+        println(r == null)
+    } catch (e: ClassCastException) {
+        println("prod-direct-int-caught")
+    }
+    try {
+        val fn: () -> Nothing? = pollutedInt.make
+        val r: Nothing? = fn()
+        println(r == null)
+    } catch (e: ClassCastException) {
+        println("prod-fn-int-caught")
+    }
+
+    val pollutedStr: Producer<Nothing?> =
+        Producer<Any?>("leak" + "!") { "leak" + "!" } as Producer<Nothing?>
+    try {
+        val r: Nothing? = pollutedStr.produce()
+        println(r == null)
+    } catch (e: ClassCastException) {
+        println("prod-direct-str-caught")
+    }
+    try {
+        val fn: () -> Nothing? = pollutedStr.make
+        val r: Nothing? = fn()
+        println(r == null)
+    } catch (e: ClassCastException) {
+        println("prod-fn-str-caught")
+    }
+}

@@ -1,0 +1,14 @@
+package app
+
+import base
+import mid
+
+public open class SubMid : Mid()
+
+public fun callThrough(c: Callback<Int>, x: Int) {
+    c.onEvent(x)
+}
+
+public fun replaceThrough(c: Callback<Int>, f: (Int) -> Unit) {
+    c.onEvent = f
+}

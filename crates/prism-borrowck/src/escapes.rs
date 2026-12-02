@@ -503,7 +503,7 @@ fn simple_forward_source(file: &MirFile, rvalue: &Rvalue) -> Option<LocalId> {
         Rvalue::Use(operand) | Rvalue::Subtype(operand) | Rvalue::WrapNullable(operand) => {
             operand.place()?
         }
-        Rvalue::Closure { body, captures } if file.bodies[*body].owner.is_function_adapter() => {
+        Rvalue::Closure { body, captures } if file.bodies[*body].is_function_adapter => {
             match captures.as_slice() {
                 [Capture::Borrowed(place)] => place,
                 _ => return None,

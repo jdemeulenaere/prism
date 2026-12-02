@@ -1,0 +1,8 @@
+package app
+
+import /prism/core
+import base
+
+public open class Mid : Callback<Int> {
+    override var onEvent: (Int) -> Unit = { n -> println(n + 1) }
+}
