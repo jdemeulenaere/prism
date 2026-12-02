@@ -447,8 +447,8 @@ impl<'a> LoanFlow<'a> {
             }
             Rvalue::Borrow { place, .. } => self.held(state, place.local),
             // Another reference to an object carries what the one it was read from carries,
-            // as a copy does.
-            Rvalue::Share(place) => self.held(state, place.local),
+            // as a copy does. Taking a moved capture out of a nullable `try` slot keeps its loans.
+            Rvalue::Share(place) | Rvalue::TakeNullable(place) => self.held(state, place.local),
             // A kept value's reference holds the loan of where the composition keeps it, not
             // what the value held (D4 of `composable-arguments-outlive`).
             Rvalue::Keep(_) => Vec::new(),
@@ -473,8 +473,7 @@ impl<'a> LoanFlow<'a> {
             | Rvalue::TryResult
             | Rvalue::CaughtError
             | Rvalue::ErrorMatches(..)
-            | Rvalue::ErrorIsFatal(_)
-            | Rvalue::TakeNullable(_) => Vec::new(),
+            | Rvalue::ErrorIsFatal(_) => Vec::new(),
         };
         if matches!(
             rvalue,

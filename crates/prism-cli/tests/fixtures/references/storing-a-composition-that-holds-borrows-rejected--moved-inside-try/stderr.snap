@@ -1,0 +1,27 @@
+error[E5007]: a value of 'Composition' that holds a borrow of 'c' cannot escape
+  --> main.prism:20:14
+   20 |         Wrap(c)
+      |              ^ stored in a field here
+  --> main.prism:18:5
+   18 |     val c = makeComp(b)
+      |     ^^^^^^^^^^^^^^^^^^^ 'c' is a parameter here
+   = note: a value of 'Composition' holds the borrows of what made it, its content or callbacks, which loans not tracked here would let it outlive
+   = help: keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns
+error[E5008]: cannot return a borrow of local 'b'
+  --> main.prism:29:12
+   29 |     return try {
+      |            ^^^^^ returned here
+  --> main.prism:28:22
+   28 |     val c = makeComp(b)
+      |                      ^ 'b' is borrowed here
+   = note: 'badReturn' takes no borrowed input, so it can only return borrows of top-level values (elision rule 4)
+   = help: return the value itself instead of a borrow of it
+error[E5007]: a value of 'Composition' that holds a borrow of 'c' cannot escape
+  --> main.prism:40:12
+   40 |         ({ c.recompose() })
+      |            ^ captured by a closure here
+  --> main.prism:38:5
+   38 |     val c = makeComp(b)
+      |     ^^^^^^^^^^^^^^^^^^^ 'c' is a parameter here
+   = note: a value of 'Composition' holds the borrows of what made it, its content or callbacks, which loans not tracked here would let it outlive
+   = help: keep it in a local of the block that owns what it borrows, or let what it borrows be shared with 'Rc', whose shares a closure owns

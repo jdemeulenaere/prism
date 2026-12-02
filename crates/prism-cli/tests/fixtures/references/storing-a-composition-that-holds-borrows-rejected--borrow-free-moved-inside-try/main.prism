@@ -1,0 +1,56 @@
+// expect: ok
+// run: 0
+// Companion to storing-a-composition-that-holds-borrows-rejected--moved-inside-try:
+// a borrow-free `Composition` returned through `try`, or built and wrapped/captured inside
+// `try`, compiles and frees cleanly under `--check-allocations`.
+import /prism/compose/runtime/composition
+import /prism/compose/runtime/state
+import /prism/core
+import /prism/core/exceptions
+
+struct Wrap { val c: Composition }
+
+@Composable
+fun Show(n: State<Int>) {
+    println(n.value)
+}
+
+fun okReturn(n: State<Int>): Composition {
+    val c = composition { Show(n) }
+    return try {
+        c
+    } catch (e: RuntimeException) {
+        composition {}
+    }
+}
+
+fun okWrapInsideTry(n: State<Int>): Wrap {
+    return try {
+        val c = composition { Show(n) }
+        Wrap(c)
+    } catch (e: RuntimeException) {
+        Wrap(composition {})
+    }
+}
+
+fun okClosureInsideTry(n: State<Int>): () -> Bool {
+    return try {
+        val c = composition { Show(n) }
+        ({ c.recompose() })
+    } catch (e: RuntimeException) {
+        ({ false })
+    }
+}
+
+fun main() {
+    val n = mutableStateOf(1)
+    val c = okReturn(n)
+    n.value = 2
+    println(c.recompose())
+    val w = okWrapInsideTry(n)
+    n.value = 3
+    println(w.c.recompose())
+    val drive = okClosureInsideTry(n)
+    n.value = 4
+    println(drive())
+}

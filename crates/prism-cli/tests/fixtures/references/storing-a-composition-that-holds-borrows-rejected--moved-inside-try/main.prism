@@ -1,0 +1,44 @@
+// expect: E5007 E5008
+// run: 1
+// Regression for Rvalue::TakeNullable loan propagation in prism-borrowck/src/loan_flow.rs:
+// a borrowing `@Keeper` (`Composition`) moved into an outlined `try` body must keep its loans
+// across `TakeNullable` so wrapping it in a struct, returning it, or capturing it in a closure
+// inside `try` is rejected with E5007/E5008.
+import /prism/compose/runtime/composition
+import /prism/core
+import /prism/core/exceptions
+
+struct Box { val n: Int }
+struct Wrap { val c: Composition }
+
+fun makeComp(b: &Box): Composition = composition { println("ok") }
+
+fun badWrap(): Wrap {
+    val b = Box(1)
+    val c = makeComp(b)
+    return try {
+        Wrap(c)
+    } catch (e: RuntimeException) {
+        Wrap(composition {})
+    }
+}
+
+fun badReturn(): Composition {
+    val b = Box(1)
+    val c = makeComp(b)
+    return try {
+        c
+    } catch (e: RuntimeException) {
+        composition {}
+    }
+}
+
+fun badClosure(): () -> Bool {
+    val b = Box(1)
+    val c = makeComp(b)
+    return try {
+        ({ c.recompose() })
+    } catch (e: RuntimeException) {
+        ({ false })
+    }
+}
