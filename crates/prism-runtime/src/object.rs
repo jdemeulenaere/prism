@@ -312,19 +312,20 @@ pub(crate) unsafe extern "C" fn allocate_slowly(
     let alignment = record.object_alignment();
     // A size that cannot be added to is one no allocation can have: "out of memory".
     let size = alignment.saturating_add(record.size);
-    let allocation = if !checking() && !crate::allocation_counter::is_enabled() && is_small(record)
-    {
-        let block = crate::pool::pop_program_block(HEADER_SIZE + record.size);
-        if !block.is_null() {
-            block
+    let tracked = tracking_objects();
+    let allocation =
+        if tracked && !checking() && !crate::allocation_counter::is_enabled() && is_small(record) {
+            let block = crate::pool::pop_program_block(HEADER_SIZE + record.size);
+            if !block.is_null() {
+                block
+            } else {
+                prism_rt_allocate(size, alignment)
+            }
         } else {
             prism_rt_allocate(size, alignment)
-        }
-    } else {
-        prism_rt_allocate(size, alignment)
-    };
+        };
     let reference = write_header(allocation.add(alignment), descriptor);
-    if tracking_objects() {
+    if tracked {
         record_object(reference, descriptor, site);
     }
     // Boxes are counted per descriptor while allocations are instrumented (D16 of
@@ -417,19 +418,7 @@ pub unsafe extern "C" fn prism_rt_object_retain(reference: *mut u8) {
 /// that allocated it.
 #[no_mangle]
 pub unsafe extern "C" fn prism_rt_object_release(reference: *mut u8) {
-    if tracking_objects() {
-        note_tracked_release();
-    }
     release(reference)
-}
-
-/// Cold helper for [`prism_rt_object_release`] when live-object tracking is active: bumps
-/// [`ACTIVITY`] even on non-freeing decrements (`rc: 2 -> 1`) so an idle session knows a
-/// reference was dropped and can detect newly unreachable cycles (D2 of `cycle-reports`).
-#[cold]
-#[inline(never)]
-fn note_tracked_release() {
-    ACTIVITY.fetch_add(1, Ordering::Relaxed);
 }
 
 /// [`prism_rt_object_release`], in its caller's own code: what the release of a word that
@@ -617,7 +606,9 @@ pub(crate) unsafe fn allocate_variable(descriptor: *const TypeDescriptor, size: 
             return write_header(allocation.add(HEADER_SIZE), descriptor);
         }
     }
-    let allocation = if !checking()
+    let tracked = tracking_objects();
+    let allocation = if tracked
+        && !checking()
         && !crate::allocation_counter::is_enabled()
         && size <= crate::pool::SMALL_LIMIT - HEADER_SIZE
     {
@@ -631,7 +622,7 @@ pub(crate) unsafe fn allocate_variable(descriptor: *const TypeDescriptor, size: 
         prism_rt_allocate(HEADER_SIZE + size, OBJECT_ALIGNMENT)
     };
     let reference = write_header(allocation.add(HEADER_SIZE), descriptor);
-    if tracking_objects() {
+    if tracked {
         record_object(reference, descriptor, &RUNTIME_SITE);
     }
     reference
@@ -717,18 +708,18 @@ unsafe fn destroy_now(reference: *mut u8) {
 #[inline(never)]
 unsafe extern "C" fn free_slowly(reference: *mut u8) {
     let descriptor = &*(*ObjectHeader::of(reference)).descriptor;
-    if tracking_objects() {
-        forget_object(reference);
-    }
     let alignment = descriptor.object_alignment();
     let size = contents_size(reference, descriptor);
-    if !checking()
-        && !crate::allocation_counter::is_enabled()
-        && alignment <= OBJECT_ALIGNMENT
-        && size <= crate::pool::SMALL_LIMIT - HEADER_SIZE
-        && crate::pool::push_program_block(reference.sub(HEADER_SIZE), HEADER_SIZE + size)
-    {
-        return;
+    if tracking_objects() {
+        forget_object(reference);
+        if !checking()
+            && !crate::allocation_counter::is_enabled()
+            && alignment <= OBJECT_ALIGNMENT
+            && size <= crate::pool::SMALL_LIMIT - HEADER_SIZE
+            && crate::pool::push_program_block(reference.sub(HEADER_SIZE), HEADER_SIZE + size)
+        {
+            return;
+        }
     }
     prism_rt_free(reference.sub(alignment), alignment + size, alignment);
 }
@@ -822,24 +813,24 @@ fn tracking_objects() -> bool {
     crate::allocation::is_tracking_objects()
 }
 
-/// Monotonic counter incremented on tracked object allocations, destructions, runtime reference
-/// releases (`prism_rt_object_release`, including non-freeing `rc: 2 -> 1` decrements), and
-/// explicit session activity notifications ([`record_object_activity`]). Because generated code
-/// inlines non-zero count decrements without calling `prism_rt_object_release`, a session driver
-/// (D2 of `cycle-reports`) must also call [`record_object_activity`] after any UI event,
-/// composition pass, or reload so that dropping the last outside reference to an existing cycle
+/// Monotonic counter incremented on tracked object allocations, destructions, and explicit
+/// session activity notifications ([`record_object_activity`]). Neither inlined count decrements
+/// nor `prism_rt_object_release` / `prism_rt_word_release` touch this counter, keeping release
+/// paths at zero added instructions when cycle reporting is off (D5 row 1). A session driver
+/// (D2 of `cycle-reports`) calls [`record_object_activity`] after any UI event, composition
+/// pass, side effect, or hot reload so dropping the last outside reference to an existing cycle
 /// always schedules an idle pass, while an idle app with no activity never runs a second pass.
 static ACTIVITY: AtomicU64 = AtomicU64::new(0);
 
 /// Monotonic activity counter for tracked runs: increments on every tracked allocation,
-/// destruction, runtime release, and [`record_object_activity`] call.
+/// destruction, and [`record_object_activity`] call.
 pub fn object_activity() -> u64 {
     ACTIVITY.load(Ordering::Relaxed)
 }
 
-/// Records that tracked session activity happened (e.g. a UI event, composition pass, or hot
-/// reload that may have executed inlined count decrements) so the next idle cycle pass runs
-/// (D2 of `cycle-reports`).
+/// Records that tracked session activity happened (e.g. a UI event, composition pass, side
+/// effect, or hot reload that may have dropped an outside reference without freeing an object)
+/// so the next idle cycle pass runs (D2 of `cycle-reports`).
 #[inline]
 pub fn record_object_activity() {
     ACTIVITY.fetch_add(1, Ordering::Relaxed);

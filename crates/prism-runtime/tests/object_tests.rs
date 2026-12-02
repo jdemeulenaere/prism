@@ -1804,9 +1804,10 @@ fn d3_live_cycle_report_formatting_and_deduplication() {
 }
 
 /// Finding 1 (`cycle-reports`): Dropping the last outside reference to an existing cycle
-/// (`rc: 2 -> 1`) frees zero objects, yet `object_activity()` must still advance via
-/// `prism_rt_object_release` (and explicit `record_object_activity()`), and `report_new_cycles()`
-/// must transition from `None` to `Some(...)`.
+/// (`rc: 2 -> 1`) frees zero objects and adds zero instructions to `prism_rt_object_release`;
+/// notifying `record_object_activity()` (as Wave 2's session driver does after any UI event,
+/// composition pass, side effect, or reload) advances `object_activity()`, and
+/// `report_new_cycles()` transitions from `None` to `Some(...)`.
 #[test]
 fn object_activity_advances_on_non_freeing_release_exposing_cycle() {
     unsafe extern "C" fn trace_one(
@@ -1834,8 +1835,10 @@ fn object_activity_advances_on_non_freeing_release_exposing_cycle() {
     let _lock = prism_runtime::test_lock();
     prism_runtime::start_with_tracking(Vec::new(), false, true);
     unsafe {
+        let before_alloc = prism_runtime::object_activity();
         let a = prism_rt_object_allocate_zeroed(&NODE_DESC, &SITE);
         let b = prism_rt_object_allocate_zeroed(&NODE_DESC, &SITE);
+        assert!(prism_runtime::object_activity() >= before_alloc + 2);
         // Form cycle A <-> B while keeping an outside reference to A (A.rc = 2, B.rc = 1).
         *(a as *mut *mut u8) = b;
         prism_rt_object_retain(a);
@@ -1844,15 +1847,17 @@ fn object_activity_advances_on_non_freeing_release_exposing_cycle() {
         // While the outside reference keeps A alive, no cycle is reported.
         assert_eq!(prism_runtime::report_new_cycles(), None);
 
-        let before_release = prism_runtime::object_activity();
+        let before_event = prism_runtime::object_activity();
         // Drop the outside reference: A.rc goes 2 -> 1, freeing ZERO objects.
         prism_rt_object_release(a);
-        let after_release = prism_runtime::object_activity();
+        // Session driver records that an event/pass/reload ran.
+        prism_runtime::record_object_activity();
+        let after_event = prism_runtime::object_activity();
         assert!(
-            after_release > before_release,
-            "non-freeing release (2 -> 1) must advance object_activity ({} -> {})",
-            before_release,
-            after_release
+            after_event > before_event,
+            "record_object_activity must advance object_activity ({} -> {})",
+            before_event,
+            after_event
         );
 
         let report = prism_runtime::report_new_cycles().expect("cycle must now be reported");
@@ -1862,13 +1867,11 @@ fn object_activity_advances_on_non_freeing_release_exposing_cycle() {
             report
         );
 
-        // Explicit session activity notification also advances object_activity().
-        prism_runtime::record_object_activity();
-        assert!(prism_runtime::object_activity() > after_release);
-
-        // Clean up cycle.
+        // Clean up cycle: freeing objects also advances object_activity().
+        let before_free = prism_runtime::object_activity();
         *(a as *mut *mut u8) = std::ptr::null_mut();
         prism_rt_object_release(b);
+        assert!(prism_runtime::object_activity() >= before_free + 2);
     }
     prism_runtime::start(Vec::new(), false);
 }
