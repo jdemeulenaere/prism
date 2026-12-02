@@ -7,6 +7,14 @@ A `prism run --watch` session and a checked run MUST report, when the program go
 - **WHEN** a session's screen builds a comment whose reply holds it through `val parent: Comment?`, and the screen closes
 - **THEN** within a second of the session going idle, stderr has a `cycle:` line, the path `main::Comment … .replies -> … .parent -> main::Comment …`, and a help line that names `parent` and `@Weak`; and the objects are still allocated
 
+#### Scenario: A callback in a state held by its owner
+- **WHEN** a session's screen holds a model with `val action: MutableState<(() -> Unit)?> = mutableStateOf(null)` storing a lambda that captures `this`, and the screen closes
+- **THEN** within a second of the session going idle, stderr has a `cycle:` line, the path naming `() -> Unit` and `.this ->`, and a help line suggesting `'@Weak { ... }'`; and clearing `action.value = null` before closing leaves nothing live and prints nothing
+
+#### Scenario: Two models that name each other
+- **WHEN** a session's screen builds `ModelA` and `ModelB` holding each other through `var peer`, and the screen closes
+- **THEN** within a second of the session going idle, stderr has a `cycle:` line, the path through `.peer ->`, and a help line naming `'peer'` and `'@Weak'`; and clearing `peer = null` before closing leaves nothing live and prints nothing
+
 #### Scenario: Reported once
 - **WHEN** the session goes idle again with nothing allocated or released in between
 - **THEN** no pass runs and nothing is printed

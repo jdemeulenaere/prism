@@ -1,0 +1,45 @@
+// expect: ok
+// run: 102
+// watch: edits
+// events: events
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+// Study shape 2: a callback capturing `this` stored inside a `MutableState` held by its owner
+// (once `weak-references` lands, `@Weak { ... }` breaks the cycle).
+class EditorModel {
+    var edits: Int = 0
+    val action: MutableState<(() -> Unit)?> = mutableStateOf(null)
+
+    fun wire() {
+        action.value = { edits += 1 }
+    }
+}
+
+@Composable
+fun EditorScreen() {
+    val model = remember { EditorModel() }
+    Column {
+        Text("Edits: ${model.edits}")
+        Button(onClick = { model.wire() }) { Text("Wire") }
+    }
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            EditorScreen()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("Editor", 400, 300) { App() }
+}

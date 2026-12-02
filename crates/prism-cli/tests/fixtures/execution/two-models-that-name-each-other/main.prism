@@ -1,0 +1,46 @@
+// expect: ok
+// run: 102
+// watch: edits
+// events: events
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+// Study shape 3: two models holding references to each other through `peer`.
+class ModelA(val name: String) {
+    var peer: ModelB? = null
+}
+
+class ModelB(val name: String) {
+    var peer: ModelA? = null
+}
+
+@Composable
+fun PairScreen() {
+    val first = remember {
+        val a = ModelA("A")
+        val b = ModelB("B")
+        a.peer = b
+        b.peer = a
+        a
+    }
+    Text(first.name)
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            PairScreen()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("Pair", 400, 300) { App() }
+}

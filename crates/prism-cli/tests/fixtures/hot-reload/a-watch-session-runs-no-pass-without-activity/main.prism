@@ -1,0 +1,39 @@
+// expect: ok
+// run: 102
+// watch: edits
+// events: events
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+class Boxed {
+    var selfLink: Boxed? = null
+}
+
+@Composable
+fun Panel() {
+    val item = remember {
+        val b = Boxed()
+        b.selfLink = b
+        b
+    }
+    Text(if (item.selfLink != null) "active" else "idle")
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            Panel()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("NoActivity", 400, 300) { App() }
+}

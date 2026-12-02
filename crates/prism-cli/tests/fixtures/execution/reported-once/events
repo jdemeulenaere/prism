@@ -1,0 +1,5 @@
+frame
+click "Close"
+frame
+pause 600
+pause 600

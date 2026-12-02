@@ -1,0 +1,51 @@
+// expect: ok
+// run: 0
+// events: events
+// injection: leaves a cycle
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+// Control for study shape 2: clearing `action.value = null` before closing breaks the cycle.
+class EditorModel {
+    var edits: Int = 0
+    val action: MutableState<(() -> Unit)?> = mutableStateOf(null)
+
+    fun wire() {
+        action.value = { edits += 1 }
+    }
+
+    fun clear() {
+        action.value = null
+    }
+}
+
+@Composable
+fun EditorScreen(onClose: () -> Unit) {
+    val model = remember { EditorModel() }
+    Column {
+        Text("Edits: ${model.edits}")
+        Button(onClick = { model.wire() }) { Text("Wire") }
+        Button(onClick = {
+            model.clear()
+            onClose()
+        }) { Text("Close") }
+    }
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            EditorScreen(onClose = { open = false })
+        }
+    }
+}
+
+fun main() {
+    runApp("Editor", 400, 300) { App() }
+}

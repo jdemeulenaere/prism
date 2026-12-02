@@ -1,0 +1,44 @@
+// expect: ok
+// run: 102
+// watch: edits
+// events: events
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+class Node {
+    var peer: Node? = null
+}
+
+fun statusLabel(): String = "v2"
+
+@Composable
+fun Panel() {
+    val item = remember {
+        val a = Node()
+        val b = Node()
+        a.peer = b
+        b.peer = a
+        a
+    }
+    Text(if (item.peer != null) "open" else "closed")
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        Text(statusLabel())
+        if (open) {
+            Panel()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("OnDemand", 400, 300) { App() }
+}

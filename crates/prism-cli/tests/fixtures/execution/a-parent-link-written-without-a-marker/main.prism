@@ -1,0 +1,43 @@
+// expect: ok
+// run: 102
+// watch: edits
+// events: events
+import /prism/collections/mutable_list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+// Study shape 1: a comment holds its replies and each reply holds its parent through
+// `val parent: Comment?` without `@Weak` (which lands in `weak-references`).
+class Comment(val body: String, val parent: Comment? = null) {
+    val replies: MutableList<Comment> = mutableListOf()
+}
+
+@Composable
+fun ThreadScreen() {
+    val root = remember {
+        val comment = Comment("hello")
+        val reply = Comment("reply", comment)
+        comment.replies.add(reply)
+        comment
+    }
+    Text(root.body)
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            ThreadScreen()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("Thread", 400, 300) { App() }
+}

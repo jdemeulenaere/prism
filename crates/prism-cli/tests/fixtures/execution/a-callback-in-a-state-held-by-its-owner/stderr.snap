@@ -1,0 +1,13 @@
+cycle: 3 objects that only each other keep alive (104 bytes with what it holds)
+  main::EditorModel (main.prism:25:28) .action -> prism/compose/runtime/state::SnapshotMutableStateImpl (main.prism:16:47) -> () -> Unit (main.prism:19:24) .this -> main::EditorModel (main.prism:25:28)
+  = help: mark one reference of the cycle '@Weak', for example '@Weak { ... }', or clear it when the owner is done
+allocation check: observation records still live at exit: 1
+allocation check: allocations still live at exit: 4 (121 bytes)
+allocation check: objects still live at exit: 4
+  () -> Unit, created at main.prism:19:24: 1
+  main::EditorModel, created at main.prism:25:28: 1
+  prism/compose/runtime/snapshot_mutation_policy::StructuralEqualityPolicy, created at prism/compose/runtime/snapshot_mutation_policy.prism:33:17: 1
+  prism/compose/runtime/state::SnapshotMutableStateImpl, created at main.prism:16:47: 1
+allocation check: reference cycles: 1
+  main::EditorModel (main.prism:25:28) .action -> prism/compose/runtime/state::SnapshotMutableStateImpl (main.prism:16:47) -> () -> Unit (main.prism:19:24) .this -> main::EditorModel (main.prism:25:28)
+watch: main returned with status 102; waiting for changes

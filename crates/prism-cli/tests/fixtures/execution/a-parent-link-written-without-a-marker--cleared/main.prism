@@ -1,0 +1,55 @@
+// expect: ok
+// run: 0
+// events: events
+// injection: leaves a cycle
+import /prism/collections/mutable_list_of
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+// Control for study shape 1: clearing the back link when closing breaks the cycle cleanly
+// (once `weak-references` lands, `@Weak var parent: Comment?` avoids manual clearing).
+class Comment(val body: String, var parent: Comment? = null) {
+    val replies: MutableList<Comment> = mutableListOf()
+
+    fun close() {
+        for (reply in replies) {
+            reply.parent = null
+        }
+        replies.clear()
+    }
+}
+
+@Composable
+fun ThreadScreen(onClose: () -> Unit) {
+    val root = remember {
+        val comment = Comment("hello")
+        val reply = Comment("reply", comment)
+        comment.replies.add(reply)
+        comment
+    }
+    Column {
+        Text(root.body)
+        Button(onClick = {
+            root.close()
+            onClose()
+        }) { Text("Close") }
+    }
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            ThreadScreen(onClose = { open = false })
+        }
+    }
+}
+
+fun main() {
+    runApp("Thread", 400, 300) { App() }
+}

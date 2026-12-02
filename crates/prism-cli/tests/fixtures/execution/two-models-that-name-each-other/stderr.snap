@@ -1,0 +1,10 @@
+cycle: 2 objects that only each other keep alive (64 bytes with what it holds)
+  main::ModelA (main.prism:24:17) .peer -> main::ModelB (main.prism:25:17) .peer -> main::ModelA (main.prism:24:17)
+  = help: mark one reference of the cycle '@Weak', for example 'peer' of 'main::ModelB', or clear it when the owner is done
+allocation check: allocations still live at exit: 2 (64 bytes)
+allocation check: objects still live at exit: 2
+  main::ModelA, created at main.prism:24:17: 1
+  main::ModelB, created at main.prism:25:17: 1
+allocation check: reference cycles: 1
+  main::ModelA (main.prism:24:17) .peer -> main::ModelB (main.prism:25:17) .peer -> main::ModelA (main.prism:24:17)
+watch: main returned with status 102; waiting for changes

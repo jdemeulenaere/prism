@@ -1,0 +1,45 @@
+// expect: ok
+// run: 102
+// watch: edits
+// events: events
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+class Left {
+    var right: Right? = null
+}
+
+class Right {
+    var left: Left? = null
+}
+
+@Composable
+fun PairScreen() {
+    val pair = remember {
+        val l = Left()
+        val r = Right()
+        l.right = r
+        r.left = l
+        l
+    }
+    Text(if (pair.right != null) "linked" else "unlinked")
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            PairScreen()
+        }
+        Button(onClick = { open = false }) { Text("Close") }
+    }
+}
+
+fun main() {
+    runApp("WatchCycle", 400, 300) { App() }
+}

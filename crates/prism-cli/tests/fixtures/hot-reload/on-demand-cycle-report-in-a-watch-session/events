@@ -1,0 +1,9 @@
+frame
+click "Close"
+frame
+cycles
+cycles
+edit main.prism main.prism.v2
+frame
+dump
+cycles

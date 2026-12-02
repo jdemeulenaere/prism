@@ -10,3 +10,7 @@ A `prism run --watch` session with cycle reporting active MUST report each unrea
 #### Scenario: A watch session runs no pass without activity
 - **WHEN** a `prism run --watch` session remains idle after a pass with no object allocation or release
 - **THEN** no cycle-analysis pass runs and nothing more is printed to stderr
+
+#### Scenario: On-demand cycle report in a watch session
+- **WHEN** a `prism run --watch` session closes a screen that leaks a cycle, requests an on-demand `cycles` pass, and then applies a body reload
+- **THEN** stderr prints the `cycle:` block once on demand, applies the body reload without crashing or double-reporting, and leaves the cycle objects allocated

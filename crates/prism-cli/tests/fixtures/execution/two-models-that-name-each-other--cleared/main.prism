@@ -1,0 +1,59 @@
+// expect: ok
+// run: 0
+// events: events
+// injection: leaves a cycle
+import /prism/compose/layout/column
+import /prism/compose/material3/button
+import /prism/compose/material3/text
+import /prism/compose/runtime/remember
+import /prism/compose/runtime/state
+import /prism/compose/ui/run_app
+
+// Control for study shape 3: clearing `peer` before closing breaks the cycle.
+class ModelA(val name: String) {
+    var peer: ModelB? = null
+
+    fun unlink() {
+        val other = peer
+        if (other != null) {
+            other.peer = null
+        }
+        peer = null
+    }
+}
+
+class ModelB(val name: String) {
+    var peer: ModelA? = null
+}
+
+@Composable
+fun PairScreen(onClose: () -> Unit) {
+    val first = remember {
+        val a = ModelA("A")
+        val b = ModelB("B")
+        a.peer = b
+        b.peer = a
+        a
+    }
+    Column {
+        Text(first.name)
+        Button(onClick = {
+            first.unlink()
+            onClose()
+        }) { Text("Close") }
+    }
+}
+
+@Composable
+fun App() {
+    var open by remember { mutableStateOf(true) }
+    Column {
+        if (open) {
+            PairScreen(onClose = { open = false })
+        }
+    }
+}
+
+fun main() {
+    runApp("Pair", 400, 300) { App() }
+}
