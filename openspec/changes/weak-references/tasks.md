@@ -3,7 +3,7 @@
 Each group is one commit or a few, green on its own (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` read from its `test result:` lines), and ends with `compile_timing` and `app_frame_timing` run with `PRISM_ASSERT_TIMING=1`.
 
 ## 1. Reconciliation
-- [ ] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists, each requirement under 500 characters; verify `openspec validate weak-references --strict`
+- [x] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists, each requirement under 500 characters; verify `openspec validate weak-references --strict`
 
 ## 2. The runtime
 - [ ] 2.1 The weak cell, its descriptor, the table from an object to its cell, `WEAK_BIT` set and tested (`prism-object`, `prism-runtime`); the entries: make or find a cell, read through one, clear
