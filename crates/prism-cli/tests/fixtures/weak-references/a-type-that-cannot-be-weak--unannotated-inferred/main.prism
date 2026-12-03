@@ -1,0 +1,10 @@
+// expect: E4029
+data class ValData(
+    val x: Int,
+)
+
+fun badInferred() {
+    @Weak val a = "str"
+    @Weak val b = 42
+    @Weak val c = ValData(1)
+}

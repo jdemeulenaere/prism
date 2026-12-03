@@ -1,0 +1,56 @@
+// expect: E4002, E4004, E4005, E4006
+open class Base(
+    val tag: String,
+)
+
+class Sub(
+    tag: String,
+) : Base(tag)
+
+fun takeBase(b: Base) {}
+
+fun takeSub(s: Sub) {}
+
+class Holder(
+    @Weak val subParent: Sub?,
+    @Weak val baseParent: Base?,
+) {
+    fun badArg() {
+        if (subParent != null) {
+            takeSub(subParent)
+            takeBase(subParent)
+        }
+    }
+
+    fun badReturn(): Base {
+        if (subParent != null) {
+            return subParent
+        }
+        return Base("fallback")
+    }
+
+    fun badAssign(): Base {
+        var out: Base = Base("init")
+        if (subParent != null) {
+            out = subParent
+        }
+        return out
+    }
+
+    fun badMember(): String {
+        if (subParent != null) {
+            return subParent.tag
+        }
+        return "none"
+    }
+
+    fun badLocal(s: Sub): Base {
+        @Weak val localWeak = s
+        var out: Base = Base("init")
+        if (localWeak != null) {
+            takeBase(localWeak)
+            out = localWeak
+        }
+        return out
+    }
+}

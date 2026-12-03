@@ -1,0 +1,15 @@
+error[E4029]: '@Weak' cannot hold 'String?': a weak reference names an object with an identity
+  --> main.prism:7:5
+    7 |     @Weak val a = "str"
+      |     ^
+   = help: use a nullable class or interface type with identity; numbers, strings, functions, structs, enums and 'val'-only data classes cannot be weak
+error[E4029]: '@Weak' cannot hold 'Int?': a weak reference names an object with an identity
+  --> main.prism:8:5
+    8 |     @Weak val b = 42
+      |     ^
+   = help: use a nullable class or interface type with identity; numbers, strings, functions, structs, enums and 'val'-only data classes cannot be weak
+error[E4029]: '@Weak' cannot hold 'ValData?': a data class of only 'val' properties has no identity
+  --> main.prism:9:5
+    9 |     @Weak val c = ValData(1)
+      |     ^
+   = help: a weak reference names an object with an identity (a nullable class with identity or interface)

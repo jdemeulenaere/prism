@@ -4,10 +4,12 @@ package prism.core
 
 // Holds a weak reference to `referent`.
 //
-// For a counted heap object, `get()` returns the object while it is still alive and `null` once
-// no strong reference to it remains or after `clear()`. For a value without heap identity (a
-// number, `Char`, `Boolean`, `enum class` entry, or static object), `get()` returns the value
-// until `clear()`.
+// For a reference object with identity (a class or interface instance), `get()` returns the
+// object while it is still alive and `null` once no strong reference remains or after `clear()`.
+// For value-semantic or non-counted values (numbers, `Char`, `Boolean`, `enum class` entries,
+// static strings/objects, and value-semantic function values), only objects with identity have
+// guaranteed strong-reference tracking: immediates, number boxes, and static objects remain
+// readable until `clear()`, while a frame-allocated capturing lambda promotes on share.
 public class WeakReference<T : Any>(
     referent: T,
 ) {

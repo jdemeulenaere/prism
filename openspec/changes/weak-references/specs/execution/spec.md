@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Reference Cycles Are Reported
-When unreachable live objects hold each other, found from counts and trace entries without writing any count, the check MUST add `allocation check: reference cycles: <c>` and one line per cycle, ordered by first-made object: a shortest path back to itself, `  <type> (<file>:<line>:<column>) .<property> -> ...` (omitting ` .<property>` when unnamed), ending with that object again, excluding `@Weak` edges. Paths cut after 8 objects (` -> ...`); list after 10 (`  ... and <k> more`).
+When unreachable live objects hold each other, found from counts and trace entries without writing any count, the check MUST add `allocation check: reference cycles: <c>` and one line per cycle, ordered by first-made object: a shortest path back to itself, `  <type> (<file>:<line>:<column>) .<property> -> ...` (omitting ` .<property>` when unnamed), ending with that object again, excluding `@Weak` edges. Paths MUST cut after 8 objects (` -> ...`); list after 10 (`  ... and <k> more`).
 
 #### Scenario: A cycle of two objects and what they hold
 - **WHEN** `main.prism` declares `struct Leaf { val id: Int }` and `struct Node { val leaf: Rc<Leaf>, var other: Rc<Node>? }`, and its `main` runs `val a = Rc(Node(Rc(Leaf(1)), null))` on line 7, `val b = Rc(Node(Rc(Leaf(2)), a.clone()))` on line 8 and `a.other = b.clone()`, the outer `Rc(` starting at column 13 and the inner ones at column 21, with `--check-allocations`

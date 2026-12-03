@@ -1257,7 +1257,10 @@ impl TypeChecker {
             Type::Reference { inner, .. } => inner.as_ref(),
             other => other,
         };
-        (payload.as_ref() == needed).then(|| self.unnarrowed_help(id))
+        let fits = !matches!(payload.as_ref(), Type::Nothing)
+            && !matches!(needed, Type::Nullable(_))
+            && (payload.as_ref() == needed || payload.is_assignable_in(needed, &self.types));
+        fits.then(|| self.unnarrowed_help(id))
     }
 
     /// The help of an arithmetic or ordering operator one of whose operands, `left` or

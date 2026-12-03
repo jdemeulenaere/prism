@@ -59,7 +59,7 @@ The bundled library MUST be `core`, `system` and `composer` of `library/prism/` 
 ## ADDED Requirements
 
 ### Requirement: WeakReference Module
-`/prism/core/weak_reference` MUST declare `public class WeakReference<T : Any>(referent: T)` with `public fun get(): T?` and `public fun clear()`, under 200 lines, imported explicitly when user code names `WeakReference`. For counted heap objects it holds a weak cell that reads `null` once the referent dies; for immediates, static objects and number boxes it keeps the word until `clear()`.
+`/prism/core/weak_reference` MUST declare `public class WeakReference<T : Any>(referent: T)` with `public fun get(): T?` and `public fun clear()`, under 200 lines, imported explicitly. Reference objects with identity use a weak cell that reads `null` once gone; non-identity values (immediates, static objects, number boxes, value-semantic function values) do not guarantee strong-reference identity tracking, and non-cell words stay until `clear()`.
 
 #### Scenario: WeakReference holds heap objects weakly and numbers until clear
 - **WHEN** a file importing `/prism/core/weak_reference` creates a `WeakReference` to a class instance that is then released, and a `WeakReference` to `42` and `42L`, calling `get()` before and after `clear()`, under `--check-allocations`

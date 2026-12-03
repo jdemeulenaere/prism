@@ -47,3 +47,16 @@ Misuse of `@Weak` (disallowed target type, disallowed placement, or repeated `@W
 #### Scenario: Weak diagnostics carry their catalog codes
 - **WHEN** files write `@Weak val name: String?`, `@Weak("x") val p: Node?`, and `if (parent != null) parent.replies.size`
 - **THEN** the compiler reports `E4029`, `E2001`, and `E4006` respectively
+
+## Catalog rows this change edits
+
+No code is added, retired or reassigned.
+
+| Code | Edit |
+|---|---|
+| `E2001` | `@Weak` with arguments or a use-site target is rejected as a syntax error, like `@Composable`. |
+| `E3002` | Clarify that `@Weak` is accepted in workspace files alongside `@Composable` and ignored annotations. |
+| `E4001` | Unknown annotation help lists `@Weak` alongside `@Composable` and ignored annotations; `WeakReference` suggests `import /prism/core/weak_reference`. |
+| `E4002`, `E4004`, `E4005`, `E4006` | Unnarrowed `@Weak` properties and locals carry smart-cast help naming `val p = ... ?: return` and `?.` instead of cast help; a `data class` with a `@Weak` property has identity (`===` accepted). |
+| `E4003` | Mutable borrow (`&mut`) of a `@Weak` property or local is rejected. |
+| `E4029` | Remove *"Workspace files never reach it: they get `E3002`."* and add misuse of `@Weak` (disallowed target type, disallowed placement, or repeated `@Weak`) in both workspace and library files. |

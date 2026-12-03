@@ -729,7 +729,7 @@ impl TypeChecker {
                     nullable
                 } else {
                     if report {
-                        self.check_weak_type(&other, span);
+                        self.check_weak_type(&nullable, span);
                     }
                     other
                 }

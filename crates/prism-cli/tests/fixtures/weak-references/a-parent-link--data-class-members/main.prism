@@ -1,0 +1,108 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/exceptions
+
+open class Target(
+    val tag: String,
+) {
+    override fun equals(other: Any?): Boolean = other is Target && tag == other.tag
+
+    override fun hashCode(): Int = tag.hashCode()
+
+    override fun toString(): String = "Target(" + tag + ")"
+}
+
+class Bomb(
+    val which: String,
+) : Target(which) {
+    override fun equals(other: Any?): Boolean {
+        if (which == "eq") {
+            throw IllegalStateException("boom-eq")
+        }
+        return super.equals(other)
+    }
+
+    override fun hashCode(): Int {
+        if (which == "hash") {
+            throw IllegalStateException("boom-hash")
+        }
+        return super.hashCode()
+    }
+
+    override fun toString(): String {
+        if (which == "str") {
+            throw IllegalStateException("boom-str")
+        }
+        return super.toString()
+    }
+}
+
+data class Entry(
+    val id: Int,
+    @Weak val target: Target?,
+)
+
+fun makeDeadEntry(id: Int): Entry {
+    val ephemeral = Target("gone")
+    return Entry(id, ephemeral)
+}
+
+fun main() {
+    val t1 = Target("a")
+    val t2 = Target("b")
+    val e1 = Entry(1, t1)
+    val e1Same = Entry(1, t1)
+    val e2 = Entry(1, t2)
+
+    println(e1 == e1Same)
+    println(e1 == e2)
+    println(e1 === e1)
+    println(e1 === e1Same)
+    println(e1.hashCode() == e1Same.hashCode())
+    println(e1.toString())
+
+    val copied = e1.copy(id = 2)
+    println(copied.toString())
+    val switched = e1.copy(target = t2)
+    println(switched.toString())
+    val (cid, ct) = copied
+    println(cid.toString() + ":" + (ct?.tag ?: "null"))
+
+    val dead1 = makeDeadEntry(7)
+    val dead2 = Entry(7, null)
+    println(dead1 == dead2)
+    println(dead1 == e1)
+    println(dead1.hashCode() == dead2.hashCode())
+    println(dead1.toString())
+    val (did, dt) = dead1
+    println(did.toString() + ":" + (dt?.tag ?: "null"))
+
+    val bEq = Bomb("eq")
+    val bOther = Target("other")
+    val eqRes = try {
+        val _ = Entry(1, bEq) == Entry(1, bOther)
+        "no-throw"
+    } catch (e: IllegalStateException) {
+        e.message ?: "empty"
+    }
+    println(eqRes)
+
+    val bHash = Bomb("hash")
+    val hashRes = try {
+        val _ = Entry(1, bHash).hashCode()
+        "no-throw"
+    } catch (e: IllegalStateException) {
+        e.message ?: "empty"
+    }
+    println(hashRes)
+
+    val bStr = Bomb("str")
+    val strRes = try {
+        val _ = Entry(1, bStr).toString()
+        "no-throw"
+    } catch (e: IllegalStateException) {
+        e.message ?: "empty"
+    }
+    println(strRes)
+}

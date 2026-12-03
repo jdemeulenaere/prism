@@ -1,0 +1,17 @@
+true
+false
+true
+false
+true
+Entry(id=1, target=Target(a))
+Entry(id=2, target=Target(a))
+Entry(id=1, target=Target(b))
+2:a
+true
+false
+true
+Entry(id=7, target=null)
+7:null
+boom-eq
+boom-hash
+boom-str

@@ -36,7 +36,7 @@ A fact MUST attach only to a stable path: `this`, a parameter, a `val` local, a 
 - **THEN** the type checker emits `E4006` for `parent.replies` with help naming `val p = parent ?: return` and `parent?.replies`
 
 ### Requirement: A Nullable That Is Not Narrowed Says Why
-When a value of type `T?` is used where a `T` is needed, the diagnostic (`E4006`, `E4002`, `E4004`, `E4005` or `E4026`) MUST carry help: for a stable path, that it may be null here, with the test to write; for a `var` field, delegated property/local, getter, or `@Weak` property/local, why it is not smart cast (naming `val p = ... ?: return` and `?.` for `@Weak`); for any other expression, to bind it to a `val` and test it. No such help MUST mention a payload, a move or a borrow.
+When a value of type `T?` is used where a `T` is needed, the diagnostic (`E4006`, `E4002`, `E4004`, `E4005` or `E4026`) MUST carry help: for a stable path, that it may be null here, with the test to write; for a `var` field, delegated property/local or getter, why it is not smart cast, suggesting a `val`; for a `@Weak` property/local, naming `val p = ... ?: return` and `?.`; for any other expression, to bind it to a `val` and test it. No such help MUST mention a payload, a move or a borrow.
 
 #### Scenario: Help for a stable path
 - **WHEN** `struct User { val name: String }` and `fun f(u: User?): Int = u.name.length` are checked

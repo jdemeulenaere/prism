@@ -1,0 +1,35 @@
+error[E4004]: argument type mismatch: expected 'Sub', found 'Sub?'
+  --> main.prism:20:21
+   20 |             takeSub(subParent)
+      |                     ^
+   = help: 'subParent' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = subParent ?: return') or use 'subParent?.'
+error[E4004]: argument type mismatch: expected 'Base', found 'Sub?'
+  --> main.prism:21:22
+   21 |             takeBase(subParent)
+      |                      ^
+   = help: 'subParent' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = subParent ?: return') or use 'subParent?.'
+error[E4005]: return type mismatch: expected 'Base', found 'Sub?'
+  --> main.prism:27:20
+   27 |             return subParent
+      |                    ^
+   = help: 'subParent' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = subParent ?: return') or use 'subParent?.'
+error[E4002]: type mismatch: expected 'Base', found 'Sub?'
+  --> main.prism:35:19
+   35 |             out = subParent
+      |                   ^
+   = help: 'subParent' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = subParent ?: return') or use 'subParent?.'
+error[E4006]: unknown field 'tag' on type 'Base?'
+  --> main.prism:42:20
+   42 |             return subParent.tag
+      |                    ^
+   = help: 'subParent' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = subParent ?: return') or use 'subParent?.tag'
+error[E4004]: argument type mismatch: expected 'Base', found 'Sub?'
+  --> main.prism:51:22
+   51 |             takeBase(localWeak)
+      |                      ^
+   = help: 'localWeak' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = localWeak ?: return') or use 'localWeak?.'
+error[E4002]: type mismatch: expected 'Base', found 'Sub?'
+  --> main.prism:52:19
+   52 |             out = localWeak
+      |                   ^
+   = help: 'localWeak' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = localWeak ?: return') or use 'localWeak?.'
