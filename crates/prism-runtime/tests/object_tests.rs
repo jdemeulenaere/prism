@@ -2397,3 +2397,157 @@ fn weak_word_handles_null_immediates_static_boxes_and_heap_objects() {
     assert_eq!(allocation_statistics().live_allocations, 0);
     assert_eq!(prism_runtime::weak_table_len(), 0);
 }
+
+#[test]
+fn weak_cell_on_part_closure_clears_before_owner_queue_and_drop() {
+    use prism_object::NEW_PART_COUNT_WORD;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static QUEUE_READS_NON_NULL: AtomicUsize = AtomicUsize::new(0);
+    static SELF_DROP_READS_NON_NULL: AtomicUsize = AtomicUsize::new(0);
+    static MAKE_DURING_DROP_NON_ZERO: AtomicUsize = AtomicUsize::new(0);
+
+    // Part closure contents: offset 0 = uncounted owner pointer.
+    static PART_DESC: TypeDescriptor = recorded("PartClosureWeakTest", 8, 213);
+
+    // Model with: offset 0 = part closure (released via release_without_owner by calling
+    // decrement), offset 8 = optional weak cell to probe during own drop.
+    unsafe extern "C" fn drop_model(contents: *mut u8) {
+        let slots = contents as *mut *mut u8;
+        let part = *slots.add(0);
+        let probe_cell = *slots.add(1);
+        if !probe_cell.is_null() {
+            let read = prism_runtime::prism_rt_weak_read_word(probe_cell as u64);
+            if read != 0 {
+                SELF_DROP_READS_NON_NULL.fetch_add(1, Ordering::SeqCst);
+                prism_runtime::prism_rt_word_release(read);
+            }
+            // Attempting to create a weak reference to `part` while `owner` is destroying must
+            // yield 0 (no dangling cell).
+            let made = prism_runtime::prism_rt_weak_make_word(part as u64);
+            if made != 0 {
+                MAKE_DURING_DROP_NON_ZERO.fetch_add(1, Ordering::SeqCst);
+                prism_runtime::prism_rt_word_release(made);
+            }
+            prism_rt_object_release(probe_cell);
+        }
+        if !part.is_null() {
+            // Release the part closure's internal owner-held reference without decrementing owner.
+            prism_runtime::prism_rt_part_closure_release_from_owner(part, contents);
+        }
+    }
+
+    // Probe: offset 0 = weak cell to a queued model's part closure.
+    unsafe extern "C" fn drop_probe(contents: *mut u8) {
+        let cell = *(contents as *mut *mut u8);
+        if !cell.is_null() {
+            let read = prism_runtime::prism_rt_weak_read_word(cell as u64);
+            if read != 0 {
+                QUEUE_READS_NON_NULL.fetch_add(1, Ordering::SeqCst);
+                prism_runtime::prism_rt_word_release(read);
+            }
+            prism_rt_object_release(cell);
+        }
+    }
+
+    // Batch: drops probe (queued first), then model (queued second), then extra (sets model's
+    // count word to a non-zero next pointer in the destruction queue).
+    unsafe extern "C" fn drop_batch(contents: *mut u8) {
+        let slots = contents as *mut *mut u8;
+        for i in 0..3 {
+            let child = *slots.add(i);
+            if !child.is_null() {
+                prism_rt_object_release(child);
+            }
+        }
+    }
+
+    static MODEL_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_model),
+        ..recorded("PartOwnerModel", 16, 214)
+    };
+    static PROBE_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_probe),
+        ..recorded("PartQueueProbe", 8, 215)
+    };
+    static BATCH_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_batch),
+        ..recorded("PartQueueBatch", 24, 216)
+    };
+
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    QUEUE_READS_NON_NULL.store(0, Ordering::SeqCst);
+    SELF_DROP_READS_NON_NULL.store(0, Ordering::SeqCst);
+    MAKE_DURING_DROP_NON_ZERO.store(0, Ordering::SeqCst);
+
+    unsafe {
+        let make_model_with_part = || -> (*mut u8, *mut u8) {
+            let model = prism_rt_object_allocate_zeroed(&MODEL_DESC, &WEAK_SITE);
+            let part = prism_rt_object_allocate(&PART_DESC, &WEAK_SITE);
+            (*ObjectHeader::of(part)).count = NEW_PART_COUNT_WORD;
+            *(part as *mut *mut u8) = model;
+            *(model as *mut *mut u8) = part;
+            (model, part)
+        };
+
+        // Case 1 (Reproducer A): `model` is queued in `destroy_in_turn` with a non-zero next
+        // pointer (`extra`), and earlier queued `probe` reads `wcb` during its drop hook.
+        let (model_a, part_a) = make_model_with_part();
+        let cell_a = prism_runtime::prism_rt_weak_make_word(part_a as u64) as *mut u8;
+        assert_ne!(cell_a, std::ptr::null_mut());
+        assert_eq!(prism_runtime::part_weak_table_len(), 1);
+        let probe = prism_rt_object_allocate_zeroed(&PROBE_DESC, &WEAK_SITE);
+        *(probe as *mut *mut u8) = cell_a;
+        let extra = prism_rt_object_allocate_zeroed(&PROBE_DESC, &WEAK_SITE);
+        let batch = prism_rt_object_allocate_zeroed(&BATCH_DESC, &WEAK_SITE);
+        *(batch as *mut *mut u8).add(0) = probe;
+        *(batch as *mut *mut u8).add(1) = model_a;
+        *(batch as *mut *mut u8).add(2) = extra;
+        prism_rt_object_release(batch);
+        assert_eq!(QUEUE_READS_NON_NULL.load(Ordering::SeqCst), 0);
+        assert_eq!(prism_runtime::weak_table_len(), 0);
+        assert_eq!(prism_runtime::part_weak_table_len(), 0);
+
+        // Case 2 (Reproducer B): `model_b`'s own drop hook reads weak cell to its part closure
+        // AND tries to make a new weak ref to its part closure while destroying.
+        let (model_b, part_b) = make_model_with_part();
+        let cell_b = prism_runtime::prism_rt_weak_make_word(part_b as u64) as *mut u8;
+        assert_ne!(cell_b, std::ptr::null_mut());
+        *((model_b as *mut *mut u8).add(1)) = cell_b;
+        prism_rt_object_release(model_b);
+        assert_eq!(SELF_DROP_READS_NON_NULL.load(Ordering::SeqCst), 0);
+        assert_eq!(MAKE_DURING_DROP_NON_ZERO.load(Ordering::SeqCst), 0);
+        assert_eq!(prism_runtime::weak_table_len(), 0);
+        assert_eq!(prism_runtime::part_weak_table_len(), 0);
+
+        // Case 3: Owner has BOTH an own weak cell and a part-closure weak cell; dropping the own
+        // weak cell first must leave WEAK_BIT set on owner so owner death still clears part cell.
+        let (model_c, part_c) = make_model_with_part();
+        let own_cell = prism_runtime::prism_rt_weak_make(model_c);
+        let part_cell = prism_runtime::prism_rt_weak_make_word(part_c as u64) as *mut u8;
+        prism_rt_object_release(own_cell);
+        assert_ne!(count_word(model_c) & prism_object::WEAK_BIT, 0);
+        prism_rt_object_release(model_c);
+        assert_eq!(prism_runtime::prism_rt_weak_read_word(part_cell as u64), 0);
+        prism_rt_object_release(part_cell);
+
+        // Case 4: Part closure dies (overwritten) while owner stays alive; unlinks cleanly and
+        // clears WEAK_BIT on owner.
+        let (model_d, part_d) = make_model_with_part();
+        let part_cell_d = prism_runtime::prism_rt_weak_make_word(part_d as u64) as *mut u8;
+        *(model_d as *mut *mut u8) = std::ptr::null_mut();
+        prism_runtime::prism_rt_part_closure_release_from_owner(part_d, model_d);
+        assert_eq!(
+            prism_runtime::prism_rt_weak_read_word(part_cell_d as u64),
+            0
+        );
+        assert_eq!(count_word(model_d) & prism_object::WEAK_BIT, 0);
+        assert_eq!(prism_runtime::part_weak_table_len(), 0);
+        prism_rt_object_release(part_cell_d);
+        prism_rt_object_release(model_d);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::weak_table_len(), 0);
+    assert_eq!(prism_runtime::part_weak_table_len(), 0);
+}

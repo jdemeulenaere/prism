@@ -1,0 +1,40 @@
+import /prism/core
+import /prism/core/weak_reference
+
+public class Model(
+    public val name: String,
+)
+
+private struct Probe(
+    val tag: String,
+    val weak: WeakReference<Model>,
+)
+
+operator mut fun Probe.drop() {
+    println(tag + ":" + (weak.get()?.name ?: "null"))
+}
+
+public interface Holder
+
+public open class OpenHolder
+
+private class BoxedProbe(
+    val probe: Probe,
+) : OpenHolder(), Holder
+
+public class OpaqueImported(
+    m: Model,
+) {
+    private val probe: Probe = Probe("imported", WeakReference(m))
+}
+
+public fun makeAny(m: Model): Any = BoxedProbe(Probe("any", WeakReference(m)))
+
+public fun makeInterface(m: Model): Holder = BoxedProbe(Probe("iface", WeakReference(m)))
+
+public fun makeOpen(m: Model): OpenHolder = BoxedProbe(Probe("open", WeakReference(m)))
+
+public fun makeClosure(m: Model): () -> Int {
+    val holder = BoxedProbe(Probe("closure", WeakReference(m)))
+    return { if (holder == holder) 1 else 0 }
+}

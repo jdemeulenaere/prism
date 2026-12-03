@@ -58,6 +58,7 @@ pub(crate) fn elaborate_body(
             kind: LocalKind::DropFlag,
             mutable: false,
             is_cell: false,
+            is_weak: false,
             name: None,
             binding: None,
             is_inline_parameter: false,

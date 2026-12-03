@@ -1070,6 +1070,104 @@ impl TypeTable {
         !self.drop_hooks.is_empty() && self.reaches_hook(ty, &self.drop_hooks)
     }
 
+    /// Whether dropping a value of `ty` could possibly execute a user drop hook (and thus observe
+    /// an early release through a weak reference). Conservatively returns `true` for `Any`,
+    /// interfaces, `WordArray`, closures, type parameters, opaque types, `open`/`abstract`
+    /// classes, and imported classes (whose private fields or subclasses may hold drop-hook
+    /// structs), while proving scalars, `String`, `IntArray`, `EnumClass`, and local final
+    /// classes/structs over hook-free fields to be hook-free.
+    pub fn may_run_drop_hook(&self, ty: &Type) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![ty.clone()];
+        while let Some(current) = pending.pop() {
+            match current {
+                Type::Byte
+                | Type::Short
+                | Type::Int
+                | Type::Long
+                | Type::Float
+                | Type::Double
+                | Type::Bool
+                | Type::Char
+                | Type::String
+                | Type::IntArray
+                | Type::Unit
+                | Type::Nothing
+                | Type::Reference { .. }
+                | Type::EnumClass(_)
+                | Type::Error => {}
+                Type::Any
+                | Type::WordArray
+                | Type::Interface { .. }
+                | Type::Fn { .. }
+                | Type::Parameter(_)
+                | Type::Opaque(_) => return true,
+                Type::Nullable(inner) | Type::Heap(inner) | Type::Rc(inner) => {
+                    pending.push(*inner);
+                }
+                Type::Class {
+                    ref id,
+                    ref arguments,
+                }
+                | Type::Struct {
+                    ref id,
+                    ref arguments,
+                }
+                | Type::Enum {
+                    ref id,
+                    ref arguments,
+                } => {
+                    if self.drop_hooks.contains(id) {
+                        return true;
+                    }
+                    if let Some(class) = self.classes.get(id) {
+                        if class.imported
+                            || class.opaque
+                            || class.hierarchy.is_open
+                            || class.hierarchy.is_abstract
+                        {
+                            return true;
+                        }
+                        if let Some(super_id) = &class.hierarchy.superclass {
+                            let super_args = class
+                                .hierarchy
+                                .superclass_arguments
+                                .iter()
+                                .map(|arg| arg.substitute(arguments))
+                                .collect();
+                            pending.push(Type::Class {
+                                id: super_id.clone(),
+                                arguments: super_args,
+                            });
+                        }
+                    }
+                    if !seen.insert(current.clone()) {
+                        continue;
+                    }
+                    match self.definitions.get(id) {
+                        Some(TypeDef::Struct { fields, .. }) => {
+                            let is_class = self.classes.contains_key(id);
+                            for (index, (_, _, field)) in fields.iter().enumerate() {
+                                if is_class && self.is_weak_property(id, index) {
+                                    continue;
+                                }
+                                pending.push(field.substitute(arguments));
+                            }
+                        }
+                        Some(TypeDef::Enum { variants, .. }) => pending.extend(
+                            variants
+                                .iter()
+                                .flat_map(|(_, payloads)| payloads)
+                                .map(|payload| payload.substitute(arguments)),
+                        ),
+                        None => return true,
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Whether cloning a value of `ty` runs a clone hook, as [`TypeTable::reaches_drop_hook`]
     /// says for drop hooks.
     pub fn reaches_clone_hook(&self, ty: &Type) -> bool {

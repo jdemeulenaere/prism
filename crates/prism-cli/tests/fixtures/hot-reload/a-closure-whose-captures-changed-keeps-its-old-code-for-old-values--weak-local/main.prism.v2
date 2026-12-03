@@ -1,0 +1,24 @@
+import /prism/core
+
+class Controller(
+    val tag: String,
+)
+
+fun make(c: Controller): () -> String {
+    @Weak val nav: Controller? = c
+    return { nav?.tag ?: "gone" }
+}
+
+fun makeGone(): () -> String {
+    val ephemeral = Controller("temp")
+    return make(ephemeral)
+}
+
+fun main() {
+    val c = Controller("home")
+    val old = make(c)
+    println(old())
+    println(old())
+    println(make(c)())
+    println(makeGone()())
+}

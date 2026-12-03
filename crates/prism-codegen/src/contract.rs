@@ -529,6 +529,8 @@ pub fn slot_contract(
                 None => 0,
             });
             hasher.write_hash(&fingerprints.fingerprint(&body.locals[local].ty));
+            hasher.write_u8(u8::from(body.locals[local].is_cell));
+            hasher.write_u8(u8::from(body.locals[local].is_weak));
             // A closure written in source takes each capture by its path, the binding's name
             // and its fields' names (`t.id`), which says what the environment's value is: two
             // paths of one type (`t.id`, `t.count`) are different captures, so a value made
@@ -558,6 +560,8 @@ pub fn slot_contract(
                 None => 0,
             });
             hasher.write_hash(&fingerprints.fingerprint(&body.locals[local].ty));
+            hasher.write_u8(u8::from(body.locals[local].is_cell));
+            hasher.write_u8(u8::from(body.locals[local].is_weak));
             hasher.write_str(body.locals[local].name.as_deref().unwrap_or(""));
         }
         for slot in [&body.try_result_type, &body.try_return_type] {

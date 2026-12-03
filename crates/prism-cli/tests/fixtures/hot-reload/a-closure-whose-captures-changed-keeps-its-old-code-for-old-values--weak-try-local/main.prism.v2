@@ -1,0 +1,19 @@
+import /prism/core
+
+class Controller(
+    val tag: String,
+)
+
+fun main() {
+    val c = Controller("home")
+    @Weak val nav: Controller? = c
+    var i = 0
+    while (i < 2) {
+        val tag = try {
+            nav?.tag ?: "gone"
+        } finally {
+        }
+        println(tag)
+        i += 1
+    }
+}

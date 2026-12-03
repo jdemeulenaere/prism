@@ -1407,6 +1407,7 @@ impl Codec for LocalDeclaration {
             kind,
             mutable,
             is_cell,
+            is_weak,
             name,
             binding,
             is_inline_parameter,
@@ -1417,6 +1418,7 @@ impl Codec for LocalDeclaration {
         kind.encode(encoder);
         mutable.encode(encoder);
         is_cell.encode(encoder);
+        is_weak.encode(encoder);
         name.encode(encoder);
         binding.encode(encoder);
         is_inline_parameter.encode(encoder);
@@ -1429,6 +1431,7 @@ impl Codec for LocalDeclaration {
             kind: decoder.decode()?,
             mutable: decoder.decode()?,
             is_cell: decoder.decode()?,
+            is_weak: decoder.decode()?,
             name: decoder.decode()?,
             binding: decoder.decode()?,
             is_inline_parameter: decoder.decode()?,

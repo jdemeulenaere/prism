@@ -1,0 +1,61 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/weak_reference
+
+struct Probe(
+    val tag: String,
+    val weak: WeakReference<() -> String>,
+)
+
+operator mut fun Probe.drop() {
+    val live = weak.get()
+    println(tag + ":" + if (live != null) live() else "null")
+}
+
+class BoxB(
+    val probe: Probe,
+)
+
+class Extra(
+    val id: Int,
+)
+
+class Batch(
+    val first: BoxB,
+    val second: ModelA,
+    val third: Extra,
+)
+
+class ModelA(
+    val name: String,
+) {
+    val cb: () -> String = { "from-" + name }
+}
+
+class ModelB(
+    val name: String,
+) {
+    var hook: Probe? = null
+    val cb: () -> String = { "from-" + name }
+}
+
+fun makeBatch(): Batch {
+    val m = ModelA("queued")
+    val w = WeakReference(m.cb)
+    return Batch(BoxB(Probe("queue", w)), m, Extra(1))
+}
+
+fun testQueuedOwner() {
+    val b = makeBatch()
+}
+
+fun testSelfDroppingOwner() {
+    val m = ModelB("self")
+    m.hook = Probe("self", WeakReference(m.cb))
+}
+
+fun main() {
+    testQueuedOwner()
+    testSelfDroppingOwner()
+}

@@ -1,0 +1,56 @@
+// expect: ok
+// run: 0
+import /prism/collections/list_of
+import /prism/core
+import helper
+
+class Discarder(
+    m: Model,
+) {
+    val copy: String = m.name
+}
+
+fun testAny() {
+    val m = Model("alive-any")
+    val holder: Any = makeAny(m)
+    val ignored = Discarder(m)
+}
+
+fun testInterface() {
+    val m = Model("alive-iface")
+    val holder: Holder = makeInterface(m)
+    val ignored = Discarder(m)
+}
+
+fun testOpen() {
+    val m = Model("alive-open")
+    val holder: OpenHolder = makeOpen(m)
+    val ignored = Discarder(m)
+}
+
+fun testList() {
+    val m = Model("alive-list")
+    val holder = listOf(makeInterface(m))
+    val ignored = Discarder(m)
+}
+
+fun testClosure() {
+    val m = Model("alive-closure")
+    val holder: () -> Int = makeClosure(m)
+    val ignored = Discarder(m)
+}
+
+fun testImported() {
+    val m = Model("alive-imported")
+    val holder = OpaqueImported(m)
+    val ignored = Discarder(m)
+}
+
+fun main() {
+    testAny()
+    testInterface()
+    testOpen()
+    testList()
+    testClosure()
+    testImported()
+}

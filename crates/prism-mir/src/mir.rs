@@ -518,6 +518,10 @@ pub struct LocalDeclaration {
     /// Whether the local holds a shared 24-byte cell (`Rc<T>`) for a captured reassigned `var`
     /// (D6 of `shared-function-values`).
     pub is_cell: bool,
+    /// Whether the local (or captured local) stores a weak cell pointer (`@Weak`, `weak-references`
+    /// D2) rather than a strong object pointer: hashed into closure and `try` slot contracts so
+    /// hot reload splits/restarts instead of repointing across strong/weak storage changes.
+    pub is_weak: bool,
     /// The name of the binding the local stands for.
     pub name: Option<String>,
     /// The typed-tree binding the local stands for, if any.

@@ -1309,6 +1309,7 @@ impl Builder<'_> {
             kind: LocalKind::User,
             mutable: local.mutable && !is_cell,
             is_cell,
+            is_weak: local.is_weak,
             name: Some(local.name.clone()),
             binding: Some(binding),
             is_inline_parameter: false,

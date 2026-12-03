@@ -28,8 +28,8 @@ use crate::object::{self, PointerMap, RUNTIME_SITE};
 use crate::word::runtime_fingerprint;
 use prism_object::word::is_reference;
 use prism_object::{
-    ObjectHeader, TypeDescriptor, BOX_FLAG, DESTROYING_BIT, NO_CYCLE_FLAG, ONE_REFERENCE,
-    STATIC_BIT, WEAK_BIT,
+    ObjectHeader, TypeDescriptor, BOX_FLAG, DESTROYING_BIT, NO_CYCLE_FLAG, ONE_REFERENCE, PART_BIT,
+    PART_FLAG, STATIC_BIT, WEAK_BIT,
 };
 use std::cell::RefCell;
 use std::mem::{align_of, size_of};
@@ -61,12 +61,22 @@ thread_local! {
     /// Objects belong to one thread; every borrow is confined to the map operation itself and
     /// never spans an allocation or user callback.
     static WEAK_CELLS: RefCell<PointerMap<*mut u8>> = RefCell::new(PointerMap::default());
+
+    /// Per-thread side map from a live owner object's reference address to the part closures
+    /// (`PART_FLAG`) belonging to it that currently have a live weak cell in [`WEAK_CELLS`].
+    /// Touched only when a part closure gets or loses a weak cell, or when an owner with
+    /// [`WEAK_BIT`] dies (zero cost on non-part objects). Ensures `destroy(owner)` clears every
+    /// part-closure weak cell BEFORE `owner` is queued or its drop glue runs (`weak-references`
+    /// D6).
+    static PART_WEAK_TARGETS: RefCell<PointerMap<Vec<*mut u8>>> =
+        RefCell::new(PointerMap::default());
 }
 
-/// Empties the calling thread's weak table between program runs (`clear_objects`,
+/// Empties the calling thread's weak tables between program runs (`clear_objects`,
 /// `clear_tracked_objects`, `clear_destruction`).
 pub(crate) fn clear_weak_table() {
     WEAK_CELLS.with(|table| table.borrow_mut().clear());
+    PART_WEAK_TARGETS.with(|table| table.borrow_mut().clear());
 }
 
 /// Number of live target entries currently in the calling thread's weak table (for Rust unit
@@ -75,8 +85,50 @@ pub fn weak_table_len() -> usize {
     WEAK_CELLS.with(|table| table.borrow().len())
 }
 
+/// Number of live owner entries currently in the calling thread's part-closure weak table (for
+/// Rust unit tests verifying cleanup).
+pub fn part_weak_table_len() -> usize {
+    PART_WEAK_TARGETS.with(|table| table.borrow().len())
+}
+
+/// Removes `part` from its owner's entry in [`PART_WEAK_TARGETS`] and clears [`WEAK_BIT`] on
+/// `owner` if `owner` has neither any remaining part-closure weak cells nor an own weak cell.
+unsafe fn unlink_part_from_owner(part: *mut u8) {
+    let owner = *part.cast::<*mut u8>();
+    if owner.is_null() {
+        return;
+    }
+    let owner_header = ObjectHeader::of(owner);
+    if (*owner_header).count & STATIC_BIT != 0 {
+        return;
+    }
+    let owner_key = owner as usize;
+    let removed_all = PART_WEAK_TARGETS.with(|table| {
+        let mut table = table.borrow_mut();
+        let Some(parts) = table.get_mut(&owner_key) else {
+            return false;
+        };
+        if let Some(pos) = parts.iter().position(|&p| p == part) {
+            parts.swap_remove(pos);
+        }
+        if parts.is_empty() {
+            table.remove(&owner_key);
+            true
+        } else {
+            false
+        }
+    });
+    if removed_all {
+        let has_own = WEAK_CELLS.with(|table| table.borrow().contains_key(&owner_key));
+        if !has_own && (*owner_header).count & DESTROYING_BIT == 0 {
+            (*owner_header).count &= !WEAK_BIT;
+        }
+    }
+}
+
 /// Drop entry of [`WEAK_CELL_DESCRIPTOR`]: if the weak cell still points at a live non-static
-/// target, unlinks it from [`WEAK_CELLS`] and clears [`WEAK_BIT`] on that target.
+/// target, unlinks it from [`WEAK_CELLS`] (and from [`PART_WEAK_TARGETS`] if the target is a
+/// part closure) and clears [`WEAK_BIT`] when no weak tracking remains on the object.
 ///
 /// Runs synchronously even while another object is being destroyed (`destroy_in_turn`), because
 /// it calls no user code and releases no other object; keeping weak cells out of the destruction
@@ -91,17 +143,31 @@ pub(crate) unsafe extern "C" fn weak_cell_drop(cell: *mut u8) {
         return;
     }
     let header = ObjectHeader::of(target);
-    if (*header).count & STATIC_BIT != 0 {
+    let count = (*header).count;
+    if count & STATIC_BIT != 0 {
         return;
     }
+    let target_key = target as usize;
     WEAK_CELLS.with(|table| {
-        table.borrow_mut().remove(&(target as usize));
+        table.borrow_mut().remove(&target_key);
     });
-    (*header).count &= !WEAK_BIT;
+    if count & PART_FLAG != 0 {
+        (*header).count &= !WEAK_BIT;
+        unlink_part_from_owner(target);
+    } else {
+        let has_part_weaks = PART_WEAK_TARGETS.with(|table| {
+            let table = table.borrow();
+            !table.is_empty() && table.contains_key(&target_key)
+        });
+        if !has_part_weaks {
+            (*header).count &= !WEAK_BIT;
+        }
+    }
 }
 
-/// Clears the weak cell of `reference` when `reference`'s strong count has just reached zero:
-/// removes `reference` from [`WEAK_CELLS`], zeroes `cell.target`, and clears [`WEAK_BIT`].
+/// Clears the weak cell of `reference` (and any part-closure weak cells owned by `reference`)
+/// when `reference`'s strong count has just reached zero: removes them from [`WEAK_CELLS`] /
+/// [`PART_WEAK_TARGETS`], zeroes `cell.target`, and clears [`WEAK_BIT`].
 ///
 /// Called from [`crate::object::destroy`] **before** `destroy_in_turn` queues `reference` or
 /// runs its drop entry (D6).
@@ -113,20 +179,53 @@ pub(crate) unsafe extern "C" fn weak_cell_drop(cell: *mut u8) {
 #[cold]
 #[inline(never)]
 pub(crate) unsafe fn clear_weak_cell(reference: *mut u8) {
-    let cell = WEAK_CELLS.with(|table| table.borrow_mut().remove(&(reference as usize)));
+    let header = ObjectHeader::of(reference);
+    let count = (*header).count;
+    let key = reference as usize;
+    let cell = WEAK_CELLS.with(|table| table.borrow_mut().remove(&key));
     if let Some(cell) = cell {
         *cell.cast::<*mut u8>() = std::ptr::null_mut();
     }
-    (*ObjectHeader::of(reference)).count &= !WEAK_BIT;
+    if count & PART_FLAG != 0 {
+        unlink_part_from_owner(reference);
+    } else {
+        let part_targets = PART_WEAK_TARGETS.with(|table| {
+            let mut table = table.borrow_mut();
+            if table.is_empty() {
+                None
+            } else {
+                table.remove(&key)
+            }
+        });
+        if let Some(parts) = part_targets {
+            WEAK_CELLS.with(|table| {
+                let mut table = table.borrow_mut();
+                for part in parts {
+                    if let Some(part_cell) = table.remove(&(part as usize)) {
+                        *part_cell.cast::<*mut u8>() = std::ptr::null_mut();
+                    }
+                    (*ObjectHeader::of(part)).count &= !WEAK_BIT;
+                }
+            });
+        }
+    }
+    (*header).count &= !WEAK_BIT;
 }
 
 /// Returns a counted reference to the weak cell for the object `target` refers to, or null when
-/// `target` is null or already being destroyed ([`DESTROYING_BIT`]).
+/// `target` (or, for a part closure, its owner) is null or already being destroyed
+/// ([`DESTROYING_BIT`]).
 ///
 /// - When `target` already has [`WEAK_BIT`] set and an entry in [`WEAK_CELLS`], retains and
 ///   returns that existing cell without allocating.
 /// - Otherwise allocates a 24-byte weak cell, writes `target`, sets [`WEAK_BIT`] (for non-static
-///   objects), and inserts `target -> cell` into [`WEAK_CELLS`].
+///   objects), and inserts `target -> cell` into [`WEAK_CELLS`]. If `target` is a part closure
+///   (`PART_FLAG`), also marks its owner with [`WEAK_BIT`] and registers `target` in
+///   [`PART_WEAK_TARGETS`] so owner destruction clears the part closure's weak cell before the
+///   owner is queued or dropped.
+/// - Unlike [`prism_rt_weak_make_word`], this entry always returns a `WeakCell*` (or null) even
+///   for `STATIC_BIT` targets, because inline Cranelift reads for class-typed `@Weak` properties
+///   and locals dereference `*(cell + 0)` directly without a descriptor check.
 ///
 /// # Safety
 ///
@@ -140,6 +239,17 @@ pub unsafe extern "C" fn prism_rt_weak_make(target: *mut u8) -> *mut u8 {
     let count = (*header).count;
     if count & DESTROYING_BIT != 0 {
         return std::ptr::null_mut();
+    }
+    let is_part = count & PART_FLAG != 0;
+    if is_part {
+        let owner = *target.cast::<*mut u8>();
+        if owner.is_null() {
+            return std::ptr::null_mut();
+        }
+        let owner_count = (*ObjectHeader::of(owner)).count;
+        if owner_count & DESTROYING_BIT != 0 || (owner_count & !PART_BIT) < ONE_REFERENCE {
+            return std::ptr::null_mut();
+        }
     }
     if count & WEAK_BIT != 0 {
         let existing = WEAK_CELLS.with(|table| table.borrow().get(&(target as usize)).copied());
@@ -156,6 +266,20 @@ pub unsafe extern "C" fn prism_rt_weak_make(target: *mut u8) -> *mut u8 {
         WEAK_CELLS.with(|table| {
             table.borrow_mut().insert(target as usize, cell);
         });
+        if is_part {
+            let owner = *target.cast::<*mut u8>();
+            let owner_header = ObjectHeader::of(owner);
+            if (*owner_header).count & STATIC_BIT == 0 {
+                (*owner_header).count |= WEAK_BIT;
+                PART_WEAK_TARGETS.with(|table| {
+                    table
+                        .borrow_mut()
+                        .entry(owner as usize)
+                        .or_default()
+                        .push(target);
+                });
+            }
+        }
     }
     cell
 }

@@ -3459,6 +3459,7 @@ fn share_of(body: &mut Body, types: &TypeTable, place: &Place, span: prism_ast::
         kind: LocalKind::Temporary,
         mutable: false,
         is_cell: false,
+        is_weak: false,
         name: None,
         binding: None,
         is_inline_parameter: false,
@@ -4420,9 +4421,11 @@ fn hand_on(
                     };
                     if !decided {
                         // A drop releases: what it frees may be an alias's object, and a drop
-                        // hook can observe previously-consumed hand-ons through weak references.
+                        // hook (directly or behind `Any`, interfaces, open/imported classes,
+                        // collections, or closures) can observe previously-consumed hand-ons
+                        // through weak references.
                         if !consumed_roots.is_empty()
-                            && file.types.reaches_drop_hook(&body.locals[local].ty)
+                            && file.types.may_run_drop_hook(&body.locals[local].ty)
                         {
                             cancel_consumed(pending_slot, &mut open_pending, consumed_roots);
                         }

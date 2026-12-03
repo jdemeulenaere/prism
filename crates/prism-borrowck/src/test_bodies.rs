@@ -16,6 +16,7 @@ pub(crate) fn body_with_edges(successors: &[&[u32]]) -> Body {
         kind: LocalKind::Return,
         mutable: false,
         is_cell: false,
+        is_weak: false,
         name: None,
         binding: None,
         is_inline_parameter: false,

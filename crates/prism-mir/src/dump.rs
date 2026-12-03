@@ -777,6 +777,7 @@ pub(crate) mod tests {
             kind,
             mutable: false,
             is_cell: false,
+            is_weak: false,
             name: name.map(str::to_string),
             binding: None,
             is_inline_parameter: false,

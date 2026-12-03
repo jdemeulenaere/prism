@@ -1,0 +1,27 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+class Controller(
+    val tag: String,
+)
+
+fun make(c: Controller): () -> String {
+    val nav: Controller? = c
+    return { nav?.tag ?: "none" }
+}
+
+fun makeGone(): () -> String {
+    val ephemeral = Controller("temp")
+    return make(ephemeral)
+}
+
+fun main() {
+    val c = Controller("home")
+    val old = make(c)
+    println(old())
+    println(old())
+    println(make(c)())
+    println(makeGone()())
+}
