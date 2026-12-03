@@ -1,0 +1,57 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/weak_reference
+
+enum class Color {
+    Red,
+    Blue
+}
+
+fun makeHeapString(): String {
+    val a = "dy"
+    val b = "namic"
+    return a + b
+}
+
+fun main() {
+    val wi = WeakReference(42)
+    val wb = WeakReference(7.toByte())
+    val ws = WeakReference(12.toShort())
+    val wl = WeakReference(42000000000L)
+    val wf = WeakReference(1.5f)
+    val wd = WeakReference(3.125)
+    val wc = WeakReference('Z')
+    val wbool = WeakReference(true)
+    val wenum = WeakReference(Color.Blue)
+    val wstatic = WeakReference("static")
+    val wfn = WeakReference({ 99 })
+
+    println(wi.get())
+    println(wb.get())
+    println(ws.get())
+    println(wl.get())
+    println(wf.get())
+    println(wd.get())
+    println(wc.get())
+    println(wbool.get())
+    println(wenum.get()?.name)
+    println(wstatic.get())
+    val gotFn = wfn.get()
+    println(if (gotFn != null) gotFn() else -1)
+
+    wi.clear()
+    wl.clear()
+    wd.clear()
+    wstatic.clear()
+    println(wi.get() == null)
+    println(wl.get() == null)
+    println(wd.get() == null)
+    println(wstatic.get() == null)
+
+    var heapText: String? = makeHeapString()
+    val wheap = WeakReference(heapText as String)
+    println(wheap.get())
+    heapText = null
+    println(wheap.get() == null)
+}

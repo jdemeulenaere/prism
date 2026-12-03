@@ -1,0 +1,43 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/core
+import /prism/core/weak_reference
+
+class Item(
+    val id: Int,
+)
+
+class Holder(
+    @Weak val item: Item?,
+)
+
+fun main() {
+    var first: Item? = Item(10)
+    var second: Item? = Item(20)
+
+    val w1 = WeakReference(first as Item)
+    val w2 = WeakReference(first as Item)
+    val holder = Holder(first)
+    val list = mutableListOf(w1, w2, WeakReference(second as Item))
+
+    w1.clear()
+    println(w1.get() == null)
+    println(w2.get()?.id)
+    println(holder.item?.id)
+
+    first = null
+    println(w2.get() == null)
+    println(holder.item == null)
+
+    var alive = 0
+    for (entry in list) {
+        if (entry.get() != null) {
+            alive += 1
+        }
+    }
+    println(alive)
+
+    second = null
+    println(list[2].get() == null)
+}

@@ -15,7 +15,7 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [x] 3.3 The trace entry and the leak report skip weak properties
 
 ## 4. `WeakReference`
-- [ ] 4.1 `/prism/core/weak_reference.prism`; cases against Kotlin twins for `get`, `clear`, a referent that is gone, a number
+- [x] 4.1 `/prism/core/weak_reference.prism`; cases against Kotlin twins for `get`, `clear`, a referent that is gone, a number
 
 ## 5. `@Weak` lambdas (after `shared-function-values`)
 - [ ] 5.1 The form, its `Unit` result, the weak capture of `this`, the call that holds the object

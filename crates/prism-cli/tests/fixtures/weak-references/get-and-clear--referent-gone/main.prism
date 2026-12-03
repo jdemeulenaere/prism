@@ -1,0 +1,58 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/weak_reference
+
+class Model(
+    val name: String,
+)
+
+class SelfHolder(
+    val tag: String,
+) {
+    var weakSelf: WeakReference<SelfHolder>? = null
+}
+
+class Owner(
+    val label: String,
+) {
+    val callback: () -> String = { this.label }
+}
+
+fun makeGone(): WeakReference<Model> {
+    val ephemeral = Model("gone")
+    return WeakReference(ephemeral)
+}
+
+fun buildSelf(): WeakReference<SelfHolder> {
+    val s = SelfHolder("cycle")
+    val w = WeakReference(s)
+    s.weakSelf = w
+    println(s.weakSelf?.get()?.tag)
+    return w
+}
+
+fun main() {
+    val gone = makeGone()
+    println(gone.get() == null)
+
+    var strong: Model? = Model("alive")
+    val ref = WeakReference(strong as Model)
+    println(ref.get()?.name)
+    strong = null
+    println(ref.get() == null)
+
+    val selfWeak = buildSelf()
+    println(selfWeak.get() == null)
+
+    var owner: Owner? = Owner("part")
+    val weakCb = WeakReference((owner as Owner).callback)
+    println(invokeWeak(weakCb))
+    owner = null
+    println(weakCb.get() == null)
+}
+
+fun invokeWeak(w: WeakReference<() -> String>): String {
+    val live = w.get()
+    return if (live != null) live() else "none"
+}

@@ -1,0 +1,32 @@
+// Weak reference wrapper matching the JVM's `java.lang.ref.WeakReference`
+// (`weak-references`, D4). Imported explicitly with `import /prism/core/weak_reference`.
+package prism.core
+
+// Holds a weak reference to `referent`.
+//
+// For a counted heap object, `get()` returns the object while it is still alive and `null` once
+// no strong reference to it remains or after `clear()`. For a value without heap identity (a
+// number, `Char`, `Boolean`, `enum class` entry, or static object), `get()` returns the value
+// until `clear()`.
+public class WeakReference<T : Any>(
+    referent: T,
+) {
+    private var storage: Any? = prism_rt_weak_make_word(referent)
+
+    // Returns the referent if it is still alive and has not been cleared, or `null`.
+    public fun get(): T? {
+        val value = prism_rt_weak_read_word(storage)
+        return if (value == null) null else value as T
+    }
+
+    // Clears this weak reference without affecting any other weak reference to the same referent.
+    public fun clear() {
+        storage = null
+    }
+}
+
+// Wraps a counted heap object in its weak cell, or keeps a non-counted word directly.
+private external fun prism_rt_weak_make_word(referent: Any?): Any?
+
+// Reads and retains the live referent from `storage`, or returns `null` once cleared or gone.
+private external fun prism_rt_weak_read_word(storage: Any?): Any?

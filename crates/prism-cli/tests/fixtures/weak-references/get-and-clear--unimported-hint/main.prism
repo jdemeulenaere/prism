@@ -1,0 +1,9 @@
+// expect: E4001
+class Item(
+    val id: Int,
+)
+
+fun main() {
+    val item = Item(1)
+    val w = WeakReference(item)
+}

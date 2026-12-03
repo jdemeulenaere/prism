@@ -71,6 +71,7 @@ fn the_files_of_each_directory() {
             "comparator",
             "pair",
             "preconditions",
+            "weak_reference",
         ])
     );
     assert_eq!(

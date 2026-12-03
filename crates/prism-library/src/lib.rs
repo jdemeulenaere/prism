@@ -78,6 +78,10 @@ pub const MODULES: &[(&str, &str)] = &[
         include_str!("../../../library/prism/core/primitives.prism"),
     ),
     (
+        "prism/core/weak_reference",
+        include_str!("../../../library/prism/core/weak_reference.prism"),
+    ),
+    (
         "prism/collections/all",
         include_str!("../../../library/prism/collections/all.prism"),
     ),

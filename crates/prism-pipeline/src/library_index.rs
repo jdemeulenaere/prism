@@ -551,6 +551,14 @@ mod tests {
             vec!["prism/core/lazy"]
         );
         assert_eq!(index.modules_declaring("lazy"), vec!["prism/core/lazy"]);
+        assert_eq!(
+            index.modules_declaring_type("WeakReference"),
+            vec!["prism/core/weak_reference"]
+        );
+        assert_eq!(
+            index.modules_declaring("WeakReference"),
+            vec!["prism/core/weak_reference"]
+        );
         for name in [
             "require",
             "requireNotNull",

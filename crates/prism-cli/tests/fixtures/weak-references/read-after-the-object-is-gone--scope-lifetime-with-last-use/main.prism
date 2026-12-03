@@ -1,0 +1,73 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/weak_reference
+
+class Node(
+    val name: String,
+    @Weak val parent: Node?,
+)
+
+class PlainParamNode(
+    val name: String,
+    p: PlainParamNode?,
+) {
+    @Weak
+    val parent: PlainParamNode? = p
+}
+
+class Model(
+    val name: String,
+)
+
+class Box {
+    var item: Model? = null
+}
+
+class Discarder(
+    m: Model,
+) {
+    val copy: String = m.name
+}
+
+struct Hook(
+    val weak: WeakReference<Model>,
+)
+
+operator mut fun Hook.drop() {
+    println(weak.get()?.name ?: "null")
+}
+
+fun inlineWeakAfterCtor(): String {
+    val root = Node("root", null)
+    val child = Node("leaf", root)
+    return child.parent?.name ?: "null"
+}
+
+fun plainParamCtor(): String {
+    val root = PlainParamNode("plain", null)
+    val child = PlainParamNode("sub", root)
+    return child.parent?.name ?: "null"
+}
+
+fun storeAndClearBeforeWeakRead(): String {
+    val m = Model("box")
+    @Weak val w = m
+    val b = Box()
+    b.item = m
+    b.item = null
+    return w?.name ?: "null"
+}
+
+fun dropHookObservesLiveLocal() {
+    val m = Model("hook")
+    val hook = Hook(WeakReference(m))
+    val ignored = Discarder(m)
+}
+
+fun main() {
+    println(inlineWeakAfterCtor())
+    println(plainParamCtor())
+    println(storeAndClearBeforeWeakRead())
+    dropHookObservesLiveLocal()
+}

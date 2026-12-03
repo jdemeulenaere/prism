@@ -1212,6 +1212,7 @@ struct CountScratch {
     pending_pool: Vec<PendingHandOn>,
     opened: Vec<LocalId>,
     marked: Vec<LocalId>,
+    consumed_roots: Vec<LocalId>,
     fused: Vec<Fusion>,
     lendings: Vec<Lending>,
     handed: Vec<HandOn>,
@@ -4133,6 +4134,7 @@ fn hand_on(
     scratch.pending_pool.clear();
     scratch.opened.clear();
     scratch.marked.clear();
+    scratch.consumed_roots.clear();
 
     let locals = &scratch.locals;
     let roots = &scratch.roots;
@@ -4141,6 +4143,7 @@ fn hand_on(
     let pending_pool = &mut scratch.pending_pool;
     let opened = &mut scratch.opened;
     let marked = &mut scratch.marked;
+    let consumed_roots = &mut scratch.consumed_roots;
     let handed = &mut scratch.handed;
 
     let mut open_pending = 0u32;
@@ -4150,6 +4153,7 @@ fn hand_on(
                      pending_pool: &mut Vec<PendingHandOn>,
                      opened: &mut Vec<LocalId>,
                      marked: &mut Vec<LocalId>,
+                     consumed_roots: &mut Vec<LocalId>,
                      open_pending: &mut u32| {
         for local in opened.drain(..) {
             pending_slot[local.0 as usize] = 0;
@@ -4158,6 +4162,7 @@ fn hand_on(
             shared_by[temporary.0 as usize] = 0;
         }
         pending_pool.clear();
+        consumed_roots.clear();
         *open_pending = 0;
     };
 
@@ -4177,15 +4182,31 @@ fn hand_on(
         }
     };
 
+    // Any call, weak read, or drop that may run a drop hook after a share has been consumed
+    // (and before `Drop(root)`) could observe `root`'s early death through a `@Weak` reference,
+    // `WeakReference`, or drop hook: cancel already-consumed pending hand-ons so `root` stays
+    // alive until its scope drop, matching naive semantics.
+    let cancel_consumed =
+        |pending_slot: &mut [u32], open_pending: &mut u32, consumed_roots: &mut Vec<LocalId>| {
+            for root in consumed_roots.drain(..) {
+                if pending_slot[root.0 as usize] != 0 {
+                    pending_slot[root.0 as usize] = 0;
+                    *open_pending -= 1;
+                }
+            }
+        };
+
     let consume = |pending_slot: &[u32],
                    pending_pool: &mut [PendingHandOn],
                    shared_by: &[u32],
+                   consumed_roots: &mut Vec<LocalId>,
                    temporary: LocalId| {
         let slot = shared_by[temporary.0 as usize];
         if slot != 0 {
             let entry = &mut pending_pool[(slot - 1) as usize];
-            if pending_slot[entry.root.0 as usize] == slot {
+            if pending_slot[entry.root.0 as usize] == slot && !entry.consumed {
                 entry.consumed = true;
+                consumed_roots.push(entry.root);
             }
         }
     };
@@ -4210,6 +4231,7 @@ fn hand_on(
                 pending_pool,
                 opened,
                 marked,
+                consumed_roots,
                 &mut open_pending,
             );
         }
@@ -4232,6 +4254,7 @@ fn hand_on(
                             pending_pool,
                             opened,
                             marked,
+                            consumed_roots,
                             &mut open_pending,
                         );
                     }
@@ -4270,6 +4293,12 @@ fn hand_on(
                     | StatementKind::GroupEnd(_)
                     | StatementKind::AccessDepth { .. }
                     | StatementKind::EndAccesses { .. } => continue,
+                    StatementKind::Assign(_, rvalue)
+                        if matches!(&**rvalue, Rvalue::WeakRead(_))
+                            && !consumed_roots.is_empty() =>
+                    {
+                        cancel_consumed(pending_slot, &mut open_pending, consumed_roots);
+                    }
                     _ => {}
                 }
                 // A move into a temporary hands the count on rather than consuming it.
@@ -4287,7 +4316,7 @@ fn hand_on(
                     });
                 visit_statement_touches(statement, |local, touch| {
                     if touch == Touch::Move && !hands_to_temporary {
-                        consume(pending_slot, pending_pool, shared_by, local);
+                        consume(pending_slot, pending_pool, shared_by, consumed_roots, local);
                     }
                     // Unconditionally cancel any pending share of `local` (even when `local` is
                     // itself the target temporary of an earlier share, so `Temporary` R3 sources
@@ -4360,25 +4389,29 @@ fn hand_on(
             }
             let terminator = &data.terminator.kind;
             match terminator {
-                TerminatorKind::Drop { place, .. } if place.projections.is_empty() => {
+                TerminatorKind::Drop { place, .. } => {
                     let local = place.local;
-                    let slot = pending_slot[local.0 as usize];
-                    let decided = if slot != 0 {
-                        pending_slot[local.0 as usize] = 0;
-                        open_pending -= 1;
-                        let share = pending_pool[(slot - 1) as usize];
-                        if share.consumed {
-                            let decided = decisions.decide(mode, Rule::LastUse, || {
-                                describe(file, id, body, (share.share.0, Some(share.share.1)))
-                            });
-                            if decided {
-                                handed.push(HandOn {
-                                    share: share.share,
-                                    target: share.target,
-                                    drop: block,
+                    let decided = if place.projections.is_empty() {
+                        let slot = pending_slot[local.0 as usize];
+                        if slot != 0 {
+                            pending_slot[local.0 as usize] = 0;
+                            open_pending -= 1;
+                            let share = pending_pool[(slot - 1) as usize];
+                            if share.consumed {
+                                let decided = decisions.decide(mode, Rule::LastUse, || {
+                                    describe(file, id, body, (share.share.0, Some(share.share.1)))
                                 });
+                                if decided {
+                                    handed.push(HandOn {
+                                        share: share.share,
+                                        target: share.target,
+                                        drop: block,
+                                    });
+                                }
+                                decided
+                            } else {
+                                false
                             }
-                            decided
                         } else {
                             false
                         }
@@ -4386,7 +4419,13 @@ fn hand_on(
                         false
                     };
                     if !decided {
-                        // A drop releases: what it frees may be an alias's object.
+                        // A drop releases: what it frees may be an alias's object, and a drop
+                        // hook can observe previously-consumed hand-ons through weak references.
+                        if !consumed_roots.is_empty()
+                            && file.types.reaches_drop_hook(&body.locals[local].ty)
+                        {
+                            cancel_consumed(pending_slot, &mut open_pending, consumed_roots);
+                        }
                         cancel(pending_slot, &mut open_pending, local);
                     }
                 }
@@ -4396,6 +4435,9 @@ fn hand_on(
                     destination,
                     ..
                 } => {
+                    if !consumed_roots.is_empty() {
+                        cancel_consumed(pending_slot, &mut open_pending, consumed_roots);
+                    }
                     if let Callee::Value(place, _) = callee {
                         cancel(pending_slot, &mut open_pending, place.local);
                     }
@@ -4405,7 +4447,13 @@ fn hand_on(
                         let lent_argument = lends_argument(terminator, argument_index);
                         visit_operand(argument, &mut |local, touch| {
                             if touch == Touch::Move && !lent_argument {
-                                consume(pending_slot, pending_pool, shared_by, local);
+                                consume(
+                                    pending_slot,
+                                    pending_pool,
+                                    shared_by,
+                                    consumed_roots,
+                                    local,
+                                );
                             }
                             cancel(pending_slot, &mut open_pending, local);
                         });
@@ -4415,7 +4463,7 @@ fn hand_on(
                 _ => {
                     visit_all_terminator_touches(terminator, |local, touch| {
                         if touch == Touch::Move {
-                            consume(pending_slot, pending_pool, shared_by, local);
+                            consume(pending_slot, pending_pool, shared_by, consumed_roots, local);
                         }
                         cancel(pending_slot, &mut open_pending, local);
                     });
@@ -4429,6 +4477,7 @@ fn hand_on(
         pending_pool,
         opened,
         marked,
+        consumed_roots,
         &mut open_pending,
     );
     if has_roots {

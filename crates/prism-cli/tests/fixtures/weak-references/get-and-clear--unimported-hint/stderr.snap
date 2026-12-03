@@ -1,0 +1,5 @@
+error[E4001]: unresolved symbol 'WeakReference'
+  --> main.prism:8:13
+    8 |     val w = WeakReference(item)
+      |             ^
+   = help: 'WeakReference' is declared by the library module '/prism/core/weak_reference': add 'import /prism/core/weak_reference'

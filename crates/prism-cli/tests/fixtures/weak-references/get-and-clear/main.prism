@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/weak_reference
+
+class Model(
+    val name: String,
+)
+
+fun main() {
+    val model = Model("feed")
+    val w = WeakReference(model)
+    println(w.get() != null)
+    w.clear()
+    println(w.get() != null)
+}
