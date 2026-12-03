@@ -59,6 +59,9 @@ use crate::string::{
 use crate::unwind::{
     prism_rt_protected_call, prism_rt_protected_call1, prism_rt_protected_call2, prism_rt_unwind,
 };
+use crate::weak::{
+    prism_rt_weak_make, prism_rt_weak_make_word, prism_rt_weak_read, prism_rt_weak_read_word,
+};
 use crate::word::{
     prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_double_hash,
     prism_rt_float_hash, prism_rt_long_hash, prism_rt_removed_word, prism_rt_word_clone_at,
@@ -992,6 +995,39 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         never_returns: false,
         raises: false,
     },
+    // Weak-reference cells and word-form weak entries (`weak-references` D1, D4).
+    RuntimeFunction {
+        name: "prism_rt_weak_make",
+        address: RuntimeAddress(prism_rt_weak_make as *const u8),
+        parameters: &[Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_weak_read",
+        address: RuntimeAddress(prism_rt_weak_read as *const u8),
+        parameters: &[Pointer],
+        result: Some(Pointer),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_weak_make_word",
+        address: RuntimeAddress(prism_rt_weak_make_word as *const u8),
+        parameters: &[I64],
+        result: Some(I64),
+        never_returns: false,
+        raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_weak_read_word",
+        address: RuntimeAddress(prism_rt_weak_read_word as *const u8),
+        parameters: &[I64],
+        result: Some(I64),
+        never_returns: false,
+        raises: false,
+    },
     RuntimeFunction {
         name: "prism_rt_box_long",
         address: RuntimeAddress(prism_rt_box_long as *const u8),
@@ -1347,6 +1383,7 @@ mod tests {
             include_str!("process.rs"),
             include_str!("function_value.rs"),
             include_str!("object.rs"),
+            include_str!("weak.rs"),
             include_str!("word.rs"),
             include_str!("data_class.rs"),
             include_str!("enum_class.rs"),

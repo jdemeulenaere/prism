@@ -32,7 +32,7 @@
 //! | 4 to 7 | reserved ([`COLLECTOR_MASK`]); no cycle collector exists (D-024) |
 //! | 3 | [`DESTROYING_BIT`]: the object's drop entry is running |
 //! | 2 | [`SHARED_BIT`]: immutable and shared between threads, reserved |
-//! | 1 | [`WEAK_BIT`]: a weak reference to the object exists, reserved |
+//! | 1 | [`WEAK_BIT`]: a weak cell exists for the object (`weak-references` D1) |
 //! | 0 | [`STATIC_BIT`]: static data, never destroyed and never freed |
 //!
 //! Taking a reference adds [`ONE_REFERENCE`]; giving one up subtracts it, and the object is
@@ -88,7 +88,9 @@ pub const ONE_REFERENCE: u64 = 1 << COUNT_SHIFT;
 /// The flag of a static object, which is never destroyed and never freed.
 pub const STATIC_BIT: u64 = 1 << 0;
 
-/// The flag of an object a weak reference refers to. Reserved: nothing sets it yet.
+/// The flag of an object a weak cell refers to (`weak-references` D1): set while a weak cell
+/// pointing at the object exists in the thread's weak table, and cleared when either the object
+/// is destroyed or the last reference to its weak cell is released.
 pub const WEAK_BIT: u64 = 1 << 1;
 
 /// The flag of an immutable object shared between threads. Reserved: nothing sets it yet.

@@ -69,7 +69,7 @@ use prism_object::{
     HEADER_SIZE, NEW_COUNT_WORD, NEW_PART_COUNT_WORD, OBJECT_ALIGNMENT, OBJECT_LAYOUT_VERSION,
     ONE_REFERENCE, PART_BIT, PART_FLAG, RUNTIME_TABLE_VERSION, STATIC_BIT,
     TRACE_FIELD_NULLABLE_REF, TRACE_FIELD_THIS_CAPTURE, TRACE_SLOT_FUNCTION_OUTSIDE,
-    TRACE_SLOT_GLUE, TRACE_SLOT_KIND_MASK, TRACE_SLOT_POINTER, TRACE_SLOT_WORD,
+    TRACE_SLOT_GLUE, TRACE_SLOT_KIND_MASK, TRACE_SLOT_POINTER, TRACE_SLOT_WORD, WEAK_BIT,
 };
 use std::cell::{Cell, UnsafeCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -208,6 +208,7 @@ impl Drop for TraceGuard {
 /// Forgets the calling thread's destruction state: a new run starts with no object being
 /// destroyed and none queued, whatever a runtime error left behind in an earlier one.
 pub(crate) fn clear_destruction() {
+    crate::weak::clear_weak_table();
     DESTRUCTION.with(|destruction| {
         destruction.active.set(false);
         destruction.first.set(std::ptr::null_mut());
@@ -551,9 +552,16 @@ pub unsafe extern "C" fn prism_rt_object_release_at(place: *mut u8) {
 #[inline(never)]
 unsafe extern "C" fn destroy(reference: *mut u8) {
     let header = ObjectHeader::of(reference);
-    // A static object is never destroyed, even if a count bug brought its count to zero.
-    if (*header).count & STATIC_BIT != 0 {
-        return;
+    let count = (*header).count;
+    // One combined bitmask test (`STATIC_BIT | WEAK_BIT`): zero added instructions over
+    // testing `STATIC_BIT` alone for ordinary objects without weak references (`weak-references`
+    // D7). A static object is never destroyed; an object with a weak cell clears it right now,
+    // before `destroy_in_turn` queues it or runs any drop entry (D6).
+    if count & (STATIC_BIT | WEAK_BIT) != 0 {
+        if count & STATIC_BIT != 0 {
+            return;
+        }
+        crate::weak::clear_weak_cell(reference);
     }
     let descriptor = &*(*header).descriptor;
     if descriptor.drop.is_some() {
@@ -660,6 +668,16 @@ unsafe extern "C" fn destroy_in_turn(reference: *mut u8) {
     // address is good for as long as the thread runs.
     let destruction = &*DESTRUCTION.with(|destruction| destruction as *const Destruction);
     if destruction.active.get() {
+        // Weak cell drops call no user code and release no other object: run synchronously
+        // instead of queueing so a dying cell is unlinked from the weak table immediately and
+        // can never be found by a subsequent `prism_rt_weak_make` during the same destruction
+        // batch (`weak-references` D1, D6).
+        let descriptor = (*ObjectHeader::of(reference)).descriptor;
+        if std::ptr::eq(descriptor, crate::weak::weak_cell_descriptor()) {
+            crate::weak::weak_cell_drop(reference);
+            free_object(reference, &*descriptor);
+            return;
+        }
         // The object is dead: its count word becomes the link to the next queued object.
         (*ObjectHeader::of(reference)).count = 0;
         let last = destruction.last.replace(reference);
@@ -1084,6 +1102,7 @@ fn with_objects<T>(f: impl FnOnce(&mut ObjectTable) -> T) -> T {
 /// Forgets the objects an earlier run recorded: a new run starts with none on the calling
 /// program thread.
 pub(crate) fn clear_objects() {
+    crate::weak::clear_weak_table();
     ACTIVITY.store(0, Ordering::Relaxed);
     CYCLE_PASSES.store(0, Ordering::Relaxed);
     CYCLE_CHECK_REQUESTED.store(false, Ordering::SeqCst);
@@ -1110,6 +1129,7 @@ pub(crate) fn clear_objects() {
 /// active. Call before dropping a quiescent `Program` / `CompiledProgram` so no stale
 /// `TypeDescriptor` pointer remains in the registry.
 pub fn clear_tracked_objects() {
+    crate::weak::clear_weak_table();
     ACTIVITY.store(0, Ordering::Relaxed);
     CYCLE_PASSES.store(0, Ordering::Relaxed);
     CYCLE_CHECK_REQUESTED.store(false, Ordering::SeqCst);

@@ -546,6 +546,13 @@ impl Linker {
                             as *const prism_object::TypeDescriptor)
                             .cast::<u8>(),
                     ),
+                    // The descriptor of 24-byte weak cells (`weak-references` D1).
+                    (
+                        prism_runtime::WEAK_CELL_DESCRIPTOR_SYMBOL,
+                        (prism_runtime::weak_cell_descriptor()
+                            as *const prism_object::TypeDescriptor)
+                            .cast::<u8>(),
+                    ),
                 ]),
         );
         let resolved: Arc<Mutex<HashMap<String, usize>>> = Arc::default();

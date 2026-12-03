@@ -46,7 +46,7 @@ use std::cell::Cell;
 /// The fingerprint of a type the runtime defines: the text `prism-runtime:` and the type's
 /// name, zero padded. No type fingerprint of a compiled type has this form, since those are
 /// hashes.
-const fn runtime_fingerprint(name: &str) -> [u8; 32] {
+pub(crate) const fn runtime_fingerprint(name: &str) -> [u8; 32] {
     let prefix = b"prism-runtime:";
     let name = name.as_bytes();
     assert!(prefix.len() + name.len() <= 32);

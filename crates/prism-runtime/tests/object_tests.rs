@@ -2048,3 +2048,352 @@ fn d3_help_prefers_visible_step_within_reported_path() {
     }
     prism_runtime::start(Vec::new(), false);
 }
+
+// Weak references runtime tests (`weak-references`, Tasks 2.1 and 2.2).
+
+static WEAK_SITE: prism_runtime::Location = prism_runtime::Location::new("weak.prism", 1, 1);
+
+#[test]
+fn weak_cell_target_dies_first() {
+    static RECORD: TypeDescriptor = recorded("WeakTarget", 8, 201);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    unsafe {
+        let target = prism_rt_object_allocate(&RECORD, &WEAK_SITE);
+        assert_eq!(count_word(target) & prism_runtime::WEAK_BIT, 0);
+        let cell = prism_runtime::prism_rt_weak_make(target);
+        assert!(!cell.is_null());
+        assert_eq!(prism_runtime::weak_table_len(), 1);
+        assert_ne!(count_word(target) & prism_runtime::WEAK_BIT, 0);
+        // Weak cell descriptor size is 8 bytes (24 bytes with 16-byte header) and NO_CYCLE_FLAG.
+        let desc = &*(*ObjectHeader::of(cell)).descriptor;
+        assert_eq!(desc.size, std::mem::size_of::<*mut u8>());
+        assert_ne!(desc.flags & prism_runtime::NO_CYCLE_FLAG, 0);
+        assert!(desc.trace.is_none());
+
+        // Reading while alive retains target.
+        let read = prism_runtime::prism_rt_weak_read(cell);
+        assert_eq!(read, target);
+        assert_eq!(prism_runtime::reference_count(count_word(target)), 2);
+        prism_rt_object_release(read);
+        assert_eq!(prism_runtime::reference_count(count_word(target)), 1);
+
+        // Destroying target clears cell before drop entry runs.
+        prism_rt_object_release(target);
+        assert_eq!(drops(), vec![(target as usize, DESTROYING_COUNT_WORD)]);
+        assert_eq!(prism_runtime::weak_table_len(), 0);
+        assert!(prism_runtime::prism_rt_weak_read(cell).is_null());
+
+        // Releasing weak cell frees it cleanly.
+        prism_rt_object_release(cell);
+    }
+    let stats = allocation_statistics();
+    assert_eq!(stats.live_allocations, 0);
+    assert_eq!(stats.live_bytes, 0);
+    assert!(prism_runtime::object_report().is_none());
+}
+
+#[test]
+fn weak_cell_holders_die_first_and_remake() {
+    static RECORD: TypeDescriptor = recorded("WeakTargetAlive", 8, 202);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    unsafe {
+        let target = prism_rt_object_allocate(&RECORD, &WEAK_SITE);
+        let cell1 = prism_runtime::prism_rt_weak_make(target);
+        assert_ne!(count_word(target) & prism_runtime::WEAK_BIT, 0);
+        assert_eq!(prism_runtime::weak_table_len(), 1);
+
+        // Holder dies while target is still alive: clears WEAK_BIT and removes table entry.
+        prism_rt_object_release(cell1);
+        assert_eq!(count_word(target) & prism_runtime::WEAK_BIT, 0);
+        assert_eq!(prism_runtime::weak_table_len(), 0);
+        assert!(drops().is_empty());
+
+        // Making another weak reference to the same live target allocates a fresh cell.
+        let cell2 = prism_runtime::prism_rt_weak_make(target);
+        assert!(!cell2.is_null());
+        assert_ne!(count_word(target) & prism_runtime::WEAK_BIT, 0);
+        let read = prism_runtime::prism_rt_weak_read(cell2);
+        assert_eq!(read, target);
+        prism_rt_object_release(read);
+
+        prism_rt_object_release(target);
+        assert!(prism_runtime::prism_rt_weak_read(cell2).is_null());
+        prism_rt_object_release(cell2);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::weak_table_len(), 0);
+}
+
+#[test]
+fn weak_cell_multiple_holders_independent_clear_and_overwrite() {
+    static RECORD_A: TypeDescriptor = recorded("TargetA", 8, 203);
+    static RECORD_B: TypeDescriptor = recorded("TargetB", 8, 204);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    unsafe {
+        let a = prism_rt_object_allocate(&RECORD_A, &WEAK_SITE);
+        let b = prism_rt_object_allocate(&RECORD_B, &WEAK_SITE);
+
+        let w1 = prism_runtime::prism_rt_weak_make(a);
+        let w2 = prism_runtime::prism_rt_weak_make(a);
+        let w3 = prism_runtime::prism_rt_weak_make(a);
+        assert_eq!(w1, w2);
+        assert_eq!(w2, w3);
+        assert_eq!(prism_runtime::reference_count(count_word(w1)), 3);
+
+        // Clear w1 (release its cell ref): w2 and w3 keep reading A.
+        prism_rt_object_release(w1);
+        assert_eq!(prism_runtime::reference_count(count_word(w2)), 2);
+        let r2 = prism_runtime::prism_rt_weak_read(w2);
+        assert_eq!(r2, a);
+        prism_rt_object_release(r2);
+
+        // Overwrite w2 with weak reference to B: w3 still reads A, w2 reads B.
+        prism_rt_object_release(w2);
+        let w2_new = prism_runtime::prism_rt_weak_make(b);
+        assert_ne!(w2_new, w3);
+        let r_b = prism_runtime::prism_rt_weak_read(w2_new);
+        assert_eq!(r_b, b);
+        prism_rt_object_release(r_b);
+        let r3 = prism_runtime::prism_rt_weak_read(w3);
+        assert_eq!(r3, a);
+        prism_rt_object_release(r3);
+
+        // Kill A: w3 becomes null while w2_new still reads B.
+        prism_rt_object_release(a);
+        assert!(prism_runtime::prism_rt_weak_read(w3).is_null());
+        let r_b2 = prism_runtime::prism_rt_weak_read(w2_new);
+        assert_eq!(r_b2, b);
+        prism_rt_object_release(r_b2);
+
+        prism_rt_object_release(w3);
+        prism_rt_object_release(w2_new);
+        prism_rt_object_release(b);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::weak_table_len(), 0);
+}
+
+#[test]
+fn weak_cell_target_without_drop_entry_clears_on_fast_free() {
+    static NO_DROP: TypeDescriptor = TypeDescriptor {
+        flags: prism_runtime::NO_CYCLE_FLAG,
+        ..TypeDescriptor::new("PlainLeaf", 8, 8, [205; 32])
+    };
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    unsafe {
+        let target = prism_rt_object_allocate(&NO_DROP, &WEAK_SITE);
+        let cell = prism_runtime::prism_rt_weak_make(target);
+        assert_eq!(prism_runtime::weak_table_len(), 1);
+        prism_rt_object_release(target);
+        assert_eq!(prism_runtime::weak_table_len(), 0);
+        assert!(prism_runtime::prism_rt_weak_read(cell).is_null());
+        prism_rt_object_release(cell);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+}
+
+#[test]
+fn weak_cell_cleared_before_own_drop_hook_and_destruction_queue() {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static EVENTS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // Object whose contents hold a weak cell pointer to inspect during its own drop hook.
+    #[repr(C)]
+    struct Observer {
+        weak_cell: *mut u8,
+    }
+    unsafe extern "C" fn drop_self_observer(value: *mut u8) {
+        let obs = &*(value as *const Observer);
+        // Own weak cell MUST already be null before this drop hook runs.
+        assert!(prism_runtime::prism_rt_weak_read(obs.weak_cell).is_null());
+        // Making a new weak ref to `this` while DESTROYING_BIT is set MUST return null.
+        assert!(prism_runtime::prism_rt_weak_make(value).is_null());
+        EVENTS.with(|e| e.borrow_mut().push("self_obs"));
+        prism_rt_object_release(obs.weak_cell);
+    }
+    static SELF_OBS_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_self_observer),
+        ..TypeDescriptor::new("SelfObserver", 8, 8, [206; 32])
+    };
+
+    // Container A drops B (queued first) and C (queued second). When B's drop hook runs, C is
+    // still sitting in the destruction queue with its count word overwritten as a link pointer.
+    // B reads its weak cell to C and MUST observe null without touching C!
+    #[repr(C)]
+    struct Container {
+        first: *mut u8,
+        second: *mut u8,
+    }
+    unsafe extern "C" fn drop_container(value: *mut u8) {
+        let c = &*(value as *const Container);
+        EVENTS.with(|e| e.borrow_mut().push("container"));
+        prism_rt_object_release(c.first);
+        prism_rt_object_release(c.second);
+    }
+    unsafe extern "C" fn drop_queued_reader(value: *mut u8) {
+        let obs = &*(value as *const Observer);
+        EVENTS.with(|e| e.borrow_mut().push("reader"));
+        // C is queued right behind us: its weak cell MUST already be cleared!
+        assert!(
+            prism_runtime::prism_rt_weak_read(obs.weak_cell).is_null(),
+            "queued target's weak cell must read null before its drop hook runs"
+        );
+        prism_rt_object_release(obs.weak_cell);
+    }
+    unsafe extern "C" fn drop_queued_target(_value: *mut u8) {
+        EVENTS.with(|e| e.borrow_mut().push("target"));
+    }
+    static CONTAINER_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_container),
+        ..TypeDescriptor::new("Container", 16, 8, [207; 32])
+    };
+    static READER_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_queued_reader),
+        ..TypeDescriptor::new("QueuedReader", 8, 8, [208; 32])
+    };
+    static TARGET_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_queued_target),
+        ..TypeDescriptor::new("QueuedTarget", 8, 8, [209; 32])
+    };
+
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    EVENTS.with(|e| e.borrow_mut().clear());
+    unsafe {
+        // Part 1: self-weak reference + own drop hook.
+        let s = prism_rt_object_allocate(&SELF_OBS_DESC, &WEAK_SITE);
+        let weak_s = prism_runtime::prism_rt_weak_make(s);
+        *(s as *mut Observer) = Observer { weak_cell: weak_s };
+        prism_rt_object_release(s);
+        assert_eq!(prism_runtime::weak_table_len(), 0);
+
+        // Part 2: destruction queue ordering — B reads C's weak cell while C is queued!
+        let c = prism_rt_object_allocate(&TARGET_DESC, &WEAK_SITE);
+        let weak_c = prism_runtime::prism_rt_weak_make(c);
+        let b = prism_rt_object_allocate(&READER_DESC, &WEAK_SITE);
+        *(b as *mut Observer) = Observer { weak_cell: weak_c };
+        let a = prism_rt_object_allocate(&CONTAINER_DESC, &WEAK_SITE);
+        *(a as *mut Container) = Container {
+            first: b,
+            second: c,
+        };
+        prism_rt_object_release(a);
+    }
+    EVENTS.with(|e| {
+        assert_eq!(
+            *e.borrow(),
+            vec!["self_obs", "container", "reader", "target"]
+        );
+    });
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::weak_table_len(), 0);
+}
+
+#[test]
+fn weak_cell_released_and_remade_during_nested_destruction() {
+    #[repr(C)]
+    struct Holder {
+        live_target: *mut u8,
+        weak_cell: *mut u8,
+    }
+    unsafe extern "C" fn drop_holder(value: *mut u8) {
+        let h = &*(value as *const Holder);
+        // Release the only weak cell to `live_target` while DESTRUCTION.active == true:
+        // weak_cell_drop runs synchronously so `WEAK_BIT` and table entry are cleared now.
+        prism_rt_object_release(h.weak_cell);
+        assert_eq!(count_word(h.live_target) & prism_runtime::WEAK_BIT, 0);
+        // Immediately make a brand-new weak cell for the still-live target!
+        let fresh = prism_runtime::prism_rt_weak_make(h.live_target);
+        assert!(!fresh.is_null());
+        let read = prism_runtime::prism_rt_weak_read(fresh);
+        assert_eq!(read, h.live_target);
+        prism_rt_object_release(read);
+        prism_rt_object_release(fresh);
+    }
+    static TARGET_DESC: TypeDescriptor = recorded("NestedLiveTarget", 8, 210);
+    static HOLDER_DESC: TypeDescriptor = TypeDescriptor {
+        drop: Some(drop_holder),
+        ..TypeDescriptor::new("NestedHolder", 16, 8, [211; 32])
+    };
+
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    unsafe {
+        let target = prism_rt_object_allocate(&TARGET_DESC, &WEAK_SITE);
+        let cell = prism_runtime::prism_rt_weak_make(target);
+        let holder = prism_rt_object_allocate(&HOLDER_DESC, &WEAK_SITE);
+        *(holder as *mut Holder) = Holder {
+            live_target: target,
+            weak_cell: cell,
+        };
+        prism_rt_object_release(holder);
+        assert_eq!(prism_runtime::weak_table_len(), 0);
+        assert_eq!(count_word(target) & prism_runtime::WEAK_BIT, 0);
+        prism_rt_object_release(target);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::weak_table_len(), 0);
+}
+
+#[test]
+fn weak_word_handles_null_immediates_static_boxes_and_heap_objects() {
+    static HEAP_DESC: TypeDescriptor = recorded("WordWeakTarget", 8, 212);
+    let _lock = prism_runtime::test_lock();
+    start_checked();
+    unsafe {
+        // 1. Null word.
+        assert_eq!(prism_runtime::prism_rt_weak_make_word(0), 0);
+        assert_eq!(prism_runtime::prism_rt_weak_read_word(0), 0);
+
+        // 2. Narrow immediate (Int 42): kept directly with zero allocations.
+        let int_word = prism_runtime::word_layout::narrow(prism_runtime::word_layout::INT, 42);
+        let stored_int = prism_runtime::prism_rt_weak_make_word(int_word);
+        assert_eq!(stored_int, int_word);
+        assert_eq!(prism_runtime::prism_rt_weak_read_word(stored_int), int_word);
+        prism_runtime::prism_rt_word_release(stored_int);
+
+        // 3. Boxed Long (BOX_FLAG): kept alive until storage released, zero leaks.
+        let long_box = prism_runtime::prism_rt_box_long(123_456_789_012, &WEAK_SITE);
+        let stored_long = prism_runtime::prism_rt_weak_make_word(long_box);
+        assert_eq!(stored_long, long_box);
+        // Release original box reference; WeakReference storage still keeps the number box alive.
+        prism_runtime::prism_rt_word_release(long_box);
+        let got_long = prism_runtime::prism_rt_weak_read_word(stored_long);
+        assert_eq!(got_long, stored_long);
+        assert_eq!(*(got_long as *const i64), 123_456_789_012);
+        prism_runtime::prism_rt_word_release(got_long);
+        prism_runtime::prism_rt_word_release(stored_long);
+
+        // 4. Static object (STATIC_BIT): kept alive, never cleared or freed.
+        let mut static_obj = OwnedObject::new(STATIC_COUNT_WORD, &HEAP_DESC);
+        let static_word = static_obj.reference() as u64;
+        let stored_static = prism_runtime::prism_rt_weak_make_word(static_word);
+        assert_eq!(stored_static, static_word);
+        let got_static = prism_runtime::prism_rt_weak_read_word(stored_static);
+        assert_eq!(got_static, static_word);
+        prism_runtime::prism_rt_word_release(got_static);
+        prism_runtime::prism_rt_word_release(stored_static);
+        assert_eq!(count_word(static_obj.reference()), STATIC_COUNT_WORD);
+
+        // 5. Counted heap object: stored via weak cell, clears when target dies.
+        let obj = prism_rt_object_allocate(&HEAP_DESC, &WEAK_SITE);
+        let stored_obj = prism_runtime::prism_rt_weak_make_word(obj as u64);
+        assert_ne!(stored_obj, obj as u64);
+        assert_ne!(stored_obj, 0);
+        let got_obj = prism_runtime::prism_rt_weak_read_word(stored_obj);
+        assert_eq!(got_obj, obj as u64);
+        prism_runtime::prism_rt_word_release(got_obj);
+        prism_rt_object_release(obj);
+        assert_eq!(prism_runtime::prism_rt_weak_read_word(stored_obj), 0);
+        prism_runtime::prism_rt_word_release(stored_obj);
+    }
+    assert_eq!(allocation_statistics().live_allocations, 0);
+    assert_eq!(prism_runtime::weak_table_len(), 0);
+}

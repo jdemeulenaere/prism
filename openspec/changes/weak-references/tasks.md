@@ -6,8 +6,8 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [x] 1.1 Reread `design.md` against `main`; write the MODIFIED deltas the proposal lists, each requirement under 500 characters; verify `openspec validate weak-references --strict`
 
 ## 2. The runtime
-- [ ] 2.1 The weak cell, its descriptor, the table from an object to its cell, `WEAK_BIT` set and tested (`prism-object`, `prism-runtime`); the entries: make or find a cell, read through one, clear
-- [ ] 2.2 Destruction clears the cell before the drop entry; Rust tests for every order of target, holders and `clear`
+- [x] 2.1 The weak cell, its descriptor, the table from an object to its cell, `WEAK_BIT` set and tested (`prism-object`, `prism-runtime`); the entries: make or find a cell, read through one, clear
+- [x] 2.2 Destruction clears the cell before the drop entry; Rust tests for every order of target, holders and `clear`
 
 ## 3. `@Weak` properties and locals
 - [ ] 3.1 The annotation accepted in workspace files on properties and locals (D5), its type rules and `E4029`; the ABI's marker
