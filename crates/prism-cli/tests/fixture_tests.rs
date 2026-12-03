@@ -1694,9 +1694,159 @@ const RETIRED_LIST_SCENARIOS: &[(&str, &str)] = &[
     ("vararg-parameters", "taking-elements-out-of-the-list"),
 ];
 
+/// Scenarios removed when `shared-function-values` (D-025) replaced `escaping`, `&F`,
+/// inline/allocated closure environments, and closure durability with Kotlin's shared function
+/// values. Per `shared-function-values` Task 7.1, their fixtures keep their original names and
+/// pin shared function-value behavior.
+const RETIRED_FUNCTION_VALUE_SCENARIOS: &[(&str, &str)] = &[
+    (
+        "code-generation",
+        "a-closure-built-in-an-earlier-iteration-still-runs",
+    ),
+    (
+        "code-generation",
+        "a-handler-capturing-one-handle-allocates-nothing",
+    ),
+    (
+        "code-generation",
+        "a-handler-copying-a-field-through-a-borrow-allocates-nothing",
+    ),
+    ("code-generation", "a-writing-closure-allocates-nothing"),
+    (
+        "code-generation",
+        "an-escaping-parameter-is-represented-alike",
+    ),
+    ("code-generation", "an-owning-closure-allocates-once"),
+    (
+        "code-generation",
+        "dropping-a-struct-holding-a-function-value",
+    ),
+    (
+        "code-generation",
+        "the-environment-s-drop-function-in-the-ir-dump",
+    ),
+    ("compilation-and-abi", "escaping-parameters-round-trip"),
+    ("ownership", "a-borrowed-var-capture-is-unaffected"),
+    (
+        "ownership",
+        "a-field-of-an-enclosing-closure-s-capture-is-copied",
+    ),
+    ("ownership", "capturing-a-field-of-a-var-by-value"),
+    ("ownership", "capturing-a-var-by-value"),
+    ("ownership", "capturing-a-written-var-by-value"),
+    ("ownership", "capturing-what-the-closure-cannot-take"),
+    (
+        "references",
+        "a-callback-declared-as-a-function-reference-is-kept",
+    ),
+    (
+        "references",
+        "a-callback-parameter-called-during-the-call-runs",
+    ),
+    (
+        "references",
+        "a-callback-parameter-kept-by-the-composition-rejected",
+    ),
+    ("references", "a-closure-bound-to-a-local-first"),
+    (
+        "references",
+        "a-closure-capturing-an-element-of-a-state-s-list-rejected",
+    ),
+    ("references", "a-closure-kept-past-a-block"),
+    ("references", "a-closure-passed-to-an-escaping-parameter"),
+    (
+        "references",
+        "a-closure-passed-to-an-unmarked-parameter-keeps-borrowing",
+    ),
+    (
+        "references",
+        "a-closure-returning-its-implicit-reference-parameter",
+    ),
+    (
+        "references",
+        "a-closure-stored-outside-a-binding-s-block-owns-it",
+    ),
+    ("references", "a-closure-without-captures-may-escape"),
+    (
+        "references",
+        "a-conflict-does-not-make-a-closure-own-its-capture",
+    ),
+    ("references", "a-handler-that-captures-a-local-string"),
+    (
+        "references",
+        "a-helper-forwarding-a-callback-into-a-modifier",
+    ),
+    (
+        "references",
+        "a-modifier-given-by-reference-is-moved-into-the-composition",
+    ),
+    (
+        "references",
+        "a-modifier-holding-a-local-s-callback-rejected",
+    ),
+    (
+        "references",
+        "a-modifier-made-through-a-function-value-rejected",
+    ),
+    (
+        "references",
+        "a-modifier-s-callback-in-a-composable-body-is-kept",
+    ),
+    ("references", "a-nested-closure-captured-by-an-escaping-one"),
+    (
+        "references",
+        "a-remembered-modifier-with-a-callback-rejected",
+    ),
+    ("references", "a-row-s-callbacks-capture-their-item"),
+    ("references", "an-escaping-closure-capturing-a-reference"),
+    (
+        "references",
+        "an-escaping-closure-copies-the-field-it-reads",
+    ),
+    (
+        "references",
+        "an-escaping-closure-copying-through-a-reference",
+    ),
+    (
+        "references",
+        "an-implicit-function-typed-parameter-escapes-only-when-escaping",
+    ),
+    ("references", "an-unmarked-parameter-cannot-escape"),
+    (
+        "references",
+        "boxed-and-generic-closures-own-their-captures",
+    ),
+    ("references", "escaping-closures-own-their-captures"),
+    ("references", "escaping-through-an-escaping-parameter"),
+    ("references", "only-the-outlived-capture-is-owned"),
+    (
+        "references",
+        "paths-that-a-closure-cannot-copy-keep-the-reference",
+    ),
+    ("references", "storing-an-escaping-parameter"),
+    ("references", "what-a-row-s-callbacks-capture"),
+    ("syntax", "escaping-on-another-type-rejected"),
+    ("syntax", "escaping-parameters"),
+    ("type-system", "a-callback-forwarded-and-shared"),
+    (
+        "type-system",
+        "a-closure-s-parameters-take-the-expected-flags",
+    ),
+    ("type-system", "a-function-name-given-as-a-callback"),
+    ("type-system", "escaping-types-in-diagnostics-and-dumps"),
+    (
+        "type-system",
+        "unmarked-parameters-convert-to-escaping-ones",
+    ),
+];
+
 fn fixture_names_match_spec_scenarios(cases: &[Case]) {
     let mut unknown = Vec::new();
-    let retired: BTreeSet<(&str, &str)> = RETIRED_LIST_SCENARIOS.iter().copied().collect();
+    let retired: BTreeSet<(&str, &str)> = RETIRED_LIST_SCENARIOS
+        .iter()
+        .chain(RETIRED_FUNCTION_VALUE_SCENARIOS.iter())
+        .copied()
+        .collect();
     let mut used_retired: BTreeSet<(&str, &str)> = BTreeSet::new();
     // The scenario slugs of each spec, read once per spec rather than once per case.
     let mut slugs_of: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
@@ -1716,7 +1866,7 @@ fn fixture_names_match_spec_scenarios(cases: &[Case]) {
         if slugs.contains(scenario) {
             assert!(
                 !retired.contains(&(spec, scenario)),
-                "RETIRED_LIST_SCENARIOS contains active scenario '{}/{}'",
+                "retired scenario allowlist contains active scenario '{}/{}'",
                 spec,
                 scenario
             );
@@ -1734,7 +1884,7 @@ fn fixture_names_match_spec_scenarios(cases: &[Case]) {
     let unused_retired: Vec<_> = retired.difference(&used_retired).copied().collect();
     assert!(
         unused_retired.is_empty(),
-        "RETIRED_LIST_SCENARIOS entries with no fixture on disk: {:#?}",
+        "retired scenario allowlist entries with no fixture on disk: {:#?}",
         unused_retired
     );
 }
