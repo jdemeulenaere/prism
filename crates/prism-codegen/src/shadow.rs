@@ -150,6 +150,8 @@ pub(crate) fn moved_places(rvalue: &Rvalue) -> Vec<&Place> {
         Rvalue::Borrow { .. }
         | Rvalue::Discriminant(_)
         | Rvalue::Share(_)
+        | Rvalue::WeakMake(_)
+        | Rvalue::WeakRead(_)
         | Rvalue::TryResult
         | Rvalue::CaughtError
         | Rvalue::ErrorMatches(..)

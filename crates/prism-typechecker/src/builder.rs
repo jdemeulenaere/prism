@@ -58,6 +58,10 @@ pub(crate) struct BodyBuilder {
     /// names, so smart-cast diagnostics explain why a delegated property is not narrowed (D3 of
     /// `property-delegation`).
     pub(crate) delegated_read_spans: HashMap<Span, String>,
+    /// The spans of reads of `@Weak` locals and `@Weak` class properties, with their display
+    /// names, so smart-cast diagnostics explain why a `@Weak` reference is not narrowed
+    /// (`weak-references` D2).
+    pub(crate) weak_read_spans: HashMap<Span, String>,
     /// Delegated locals declared in this body (`val`/`var x by e`), indexed by the id stored in
     /// `SymbolKind::Variable::delegated` (D2 of `property-delegation`).
     pub(crate) delegated_locals: Vec<crate::checker::delegation::DelegatedLocal>,
@@ -115,6 +119,7 @@ impl BodyBuilder {
             accessor_index_spans: HashSet::new(),
             property_read_spans: HashSet::new(),
             delegated_read_spans: HashMap::new(),
+            weak_read_spans: HashMap::new(),
             delegated_locals: Vec::new(),
             super_receivers: HashSet::new(),
             flow: FlowFacts::new(),

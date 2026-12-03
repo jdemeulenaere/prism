@@ -647,6 +647,7 @@ pub fn class_contents_from_abi(
     let parameters = class_type_parameters_from_abi(&class.type_parameters);
     let mut fields = Vec::new();
     let mut checked = Vec::new();
+    let mut weak = Vec::new();
     for property in &class.properties {
         if !property.is_stored_for_importers() || class.kind.is_interface() {
             continue;
@@ -656,6 +657,7 @@ pub fn class_contents_from_abi(
         };
         let ty = type_from_abi(ty, &parameters);
         checked.push(ty.is_checked_property());
+        weak.push(property.is_weak);
         fields.push((
             property.name.clone(),
             property.is_var,
@@ -693,6 +695,7 @@ pub fn class_contents_from_abi(
         .map(|function| prism_typed_tree::hierarchy::function_key_of(&function.name, None));
     let class = prism_typed_tree::ClassDef {
         checked,
+        weak,
         imported: true,
         hierarchy: class_hierarchy_from_abi(class),
         data,
@@ -864,6 +867,7 @@ pub fn class_definition_from_abi(
         AbiTypeMembers::PrivateClass { kind, superclass } if !kind.is_interface() => {
             Some(prism_typed_tree::ClassDef {
                 checked: Vec::new(),
+                weak: Vec::new(),
                 imported: true,
                 hierarchy: prism_typed_tree::ClassHierarchy {
                     superclass: superclass.as_ref().and_then(supertype_id),

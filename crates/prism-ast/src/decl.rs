@@ -291,6 +291,10 @@ impl fmt::Display for Annotation {
 /// read; the annotation stays in the tree so that the formatter prints the spelling written.
 pub const COMPOSABLE_ANNOTATION: &str = "Composable";
 
+/// `@Weak`: marks a nullable class or interface property or local binding whose reference does not
+/// keep its target alive (`weak-references` D1, D5). Accepted in every file (not library-only).
+pub const WEAK_ANNOTATION: &str = "Weak";
+
 /// `@ExplicitGroupsComposable`: a composable of the library that starts no group of its own
 /// (D5 of `compose-library-in-prism`).
 pub const EXPLICIT_GROUPS_ANNOTATION: &str = "ExplicitGroupsComposable";

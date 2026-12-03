@@ -256,7 +256,11 @@ fn reaches_reference(
                     .instantiated_fields(id, arguments)
                     .unwrap_or_default()
                     .iter()
-                    .any(|(_, _, field)| reaches_reference(field, types, functions, visited))
+                    .enumerate()
+                    .any(|(index, (_, _, field))| {
+                        !types.is_weak_property(id, index)
+                            && reaches_reference(field, types, functions, visited)
+                    })
                     || base.is_some_and(|base| {
                         types.is_imported_class(&base)
                             || reaches_reference(
@@ -1262,15 +1266,35 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
     /// The members whose glue a value of `ty` with `layout` runs, by case: for a struct, its
     /// fields; for an enum, the payloads of each variant, keyed by its index; for a nullable, its
     /// payload when the tag is 1.
-    fn parts(&self, ty: &Type, layout: &Layout) -> Result<Parts, BackendError> {
+    fn parts(&self, kind: GlueKind, ty: &Type, layout: &Layout) -> Result<Parts, BackendError> {
         Ok(match &layout.shape {
             // A subclass's glue runs its superclass's on the same contents first (D13 of
-            // `interfaces-and-inheritance`).
+            // `interfaces-and-inheritance`). For trace glue, `@Weak` properties are skipped so
+            // weak references are never followed as cycle edges (`weak-references` D1).
             Shape::Struct { fields } => {
-                match ty {
+                let class_id = match ty {
+                    Type::Struct { id, .. } => Some(id),
+                    _ => None,
+                };
+                let own_fields: Vec<Member> = if kind == GlueKind::Trace {
+                    match class_id {
+                        Some(id) => fields
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| {
+                                !self.context.file.types.is_weak_property(id, *index)
+                            })
+                            .map(|(_, member)| member.clone())
+                            .collect(),
+                        None => fields.clone(),
+                    }
+                } else {
+                    fields.clone()
+                };
+                match class_id {
                     // Another unit's superclass is dropped and traced through its slot, before
                     // the own part ([`Self::superclass_glue`]).
-                    Type::Struct { id, .. }
+                    Some(id)
                         if self.context.file.types.superclass(id).is_some_and(|base| {
                             !self.context.file.types.is_imported_class(base)
                         }) =>
@@ -1281,10 +1305,10 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                             ty: Type::plain_struct(base.expect("a superclass")),
                             offset: 0,
                         }];
-                        parts.extend(fields.iter().cloned());
+                        parts.extend(own_fields);
                         Parts::Always(parts)
                     }
-                    _ => Parts::Always(fields.clone()),
+                    _ => Parts::Always(own_fields),
                 }
             }
             Shape::Enum { tag, variants } => Parts::ByTag(
@@ -1332,7 +1356,7 @@ impl<'a, 'c, 'm, M: Module> GlueLowering<'a, 'c, 'm, M> {
                 .filter(|member| needs_glue(kind, &member.ty, &lowering.context.file.types))
                 .collect()
         };
-        match self.parts(ty, layout)? {
+        match self.parts(kind, ty, layout)? {
             Parts::Always(members) => {
                 for member in owning(self, members) {
                     each(self, &member)?;

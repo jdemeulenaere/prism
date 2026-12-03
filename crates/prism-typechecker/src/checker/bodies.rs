@@ -82,6 +82,9 @@ impl TypeChecker {
     /// file's typed tree. The tree is produced even when the file has type errors, which are
     /// left in [`Self::errors`].
     pub fn check_module(&mut self, source_file: &SourceFile) -> TypedFile {
+        // Validate `@Weak` placement before overridable stored properties get synthesized
+        // accessors (`weak-references` D2, D5).
+        self.check_weak_annotations(source_file);
         // An overridable stored property is read and written through accessors (D10 of
         // `interfaces-and-inheritance`), which the file is given before it is checked.
         let source_file = super::overridable_properties::with_accessors(source_file);

@@ -257,6 +257,7 @@ impl Draws {
             default_getter: self.flag(),
             default_setter: self.flag(),
             compose_getter: self.flag(),
+            is_weak: self.flag(),
         }
     }
 

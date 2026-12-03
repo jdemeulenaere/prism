@@ -1,0 +1,35 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+class Node(val name: String) {
+    @Weak
+    var link: Node? = null
+}
+
+fun main() {
+    var a: Node? = Node("a")
+    var b: Node? = Node("b")
+    val holder = Node("holder")
+
+    println(holder.link == null)
+    holder.link = a
+    println(holder.link?.name ?: "none")
+    holder.link = b
+    println(holder.link?.name ?: "none")
+    b = null
+    println(holder.link?.name ?: "none")
+
+    // Self-weak reference and self-assignment must not leak or corrupt counts.
+    holder.link = holder
+    holder.link = holder.link
+    println(holder.link?.name ?: "none")
+    holder.link = null
+    println(holder.link == null)
+
+    @Weak var localLink: Node? = a
+    localLink = localLink
+    println(localLink?.name ?: "none")
+    a = null
+    println(localLink == null)
+}

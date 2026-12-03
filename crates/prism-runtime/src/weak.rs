@@ -248,3 +248,27 @@ pub unsafe extern "C" fn prism_rt_weak_read_word(storage: u64) -> u64 {
     object::prism_rt_object_retain(reference);
     storage
 }
+
+/// Compares two `@Weak` storage words by value (reading each weak target, delegating to
+/// [`crate::word::different_words_equal`] if distinct, releasing both temporary owned reads, and
+/// raising any pending error last). Used by generated data-class `equals` glue for classes with a
+/// `@Weak` primary-constructor property.
+///
+/// # Safety
+///
+/// Both `left` and `right` must be valid weak storage words (`0`, narrow immediate, kept word, or
+/// live weak cell pointer) on the thread that created them.
+#[no_mangle]
+pub unsafe extern "C" fn prism_rt_weak_equals(left: u64, right: u64) -> u8 {
+    let left_val = prism_rt_weak_read_word(left);
+    let right_val = prism_rt_weak_read_word(right);
+    let equal = if left_val == right_val {
+        true
+    } else {
+        crate::pending::nested(|| crate::word::different_words_equal(left_val, right_val))
+    };
+    crate::word::prism_rt_word_release(left_val);
+    crate::word::prism_rt_word_release(right_val);
+    crate::pending::raise_pending();
+    u8::from(equal)
+}

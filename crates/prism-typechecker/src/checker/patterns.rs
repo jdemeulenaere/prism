@@ -224,6 +224,7 @@ impl TypeChecker {
                 ty: ty.clone(),
                 mutable: is_var,
                 is_cell: false,
+                is_weak: false,
                 kind: LocalKind::PatternBinding,
                 is_inline_parameter: false,
                 span,

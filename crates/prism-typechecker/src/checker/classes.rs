@@ -186,6 +186,8 @@ pub(crate) struct Property {
     /// Whether this property is delegated (`by expr`, D2 of `property-delegation`): its backing
     /// field stores the hidden delegate (`<name>#delegate`), checked for early reads.
     pub(crate) is_delegated: bool,
+    /// Whether this property is annotated `@Weak` (`weak-references` D2).
+    pub(crate) is_weak: bool,
     /// The written getter, read without parentheses.
     pub(crate) getter: Option<Extension>,
     /// The written setter, the function `name#set`.
@@ -271,6 +273,7 @@ pub(crate) struct PendingProperty {
     pub(crate) class: NominalId,
     pub(crate) name: String,
     pub(crate) is_var: bool,
+    pub(crate) is_weak: bool,
     pub(crate) delegate: Option<Span>,
     pub(crate) initializer: Expr,
 }
@@ -474,6 +477,47 @@ impl TypeChecker {
             let saved = std::mem::replace(&mut self.class_scope, chain);
             self.register_members_of(class, &id);
             self.class_scope = saved;
+        }
+        // Validate `@Weak` property target types once every class in the file has its data-class
+        // record installed (so forward references to `val`-only data classes are rejected, D2).
+        for class in classes_of(file) {
+            let id = self.class_id(class);
+            if !self.classes.get(&id).is_some_and(|info| info.own) {
+                continue;
+            }
+            if let Some(constructor) = &class.constructor {
+                for parameter in &constructor.params {
+                    if parameter.property.is_some() && parameter.is_weak() {
+                        if let Some(ty) = self
+                            .class_property(&id, &parameter.param.name)
+                            .and_then(|property| property.ty.clone())
+                        {
+                            self.check_weak_type(&ty, parameter.param.ty.span);
+                        }
+                    }
+                }
+            }
+            for member in &class.members {
+                if let ClassMember::Property(property) = member {
+                    if property.is_weak()
+                        && !class.kind.is_interface()
+                        && !property.modifiers.is_abstract
+                        && !property.is_const
+                        && property.delegate.is_none()
+                    {
+                        if let Some(ty) = self
+                            .class_property(&id, &property.name)
+                            .and_then(|registered| registered.ty.clone())
+                        {
+                            let span = property
+                                .ty
+                                .as_ref()
+                                .map_or(property.name_span, |ty| ty.span);
+                            self.check_weak_type(&ty, span);
+                        }
+                    }
+                }
+            }
         }
         // The keys of overloaded member functions follow from the hierarchy (D2 of
         // `class-constructors-and-overloads`).
@@ -788,6 +832,7 @@ impl TypeChecker {
         let mut members: HashMap<String, Member> = HashMap::new();
         let mut fields: Vec<(String, bool, Type)> = Vec::new();
         let mut checked: Vec<bool> = Vec::new();
+        let mut weak: Vec<bool> = Vec::new();
         let mut plain_parameters = Vec::new();
         let mut constructors = Vec::new();
         let mut iteration_list: Option<String> = None;
@@ -828,8 +873,10 @@ impl TypeChecker {
                     }
                     let visibility = modifier.visibility.unwrap_or(Visibility::Public);
                     let index = fields.len();
+                    let is_weak = parameter.is_weak();
                     fields.push((name.clone(), modifier.is_var, ty.property_storage()));
                     checked.push(ty.is_checked_property());
+                    weak.push(is_weak);
                     members.insert(
                         name.clone(),
                         Member::Property(Box::new(Property {
@@ -850,6 +897,7 @@ impl TypeChecker {
                             default_getter: true,
                             default_setter: modifier.is_var,
                             is_delegated: false,
+                            is_weak,
                             getter: None,
                             setter: None,
                             span: parameter.span,
@@ -1010,6 +1058,7 @@ impl TypeChecker {
                         // always checked for early reads (D2 of `property-delegation`).
                         registered.field = Some(fields.len());
                         checked.push(true);
+                        weak.push(false);
                         fields.push((
                             super::delegation::delegate_field_name(&property.name),
                             false,
@@ -1027,6 +1076,7 @@ impl TypeChecker {
                                 .as_ref()
                                 .is_some_and(Type::is_checked_property),
                         );
+                        weak.push(registered.is_weak);
                         fields.push((property.name.clone(), property.is_var, storage));
                     }
                     // In its accessors `field` names the backing field (D11): a member
@@ -1195,6 +1245,7 @@ impl TypeChecker {
                 id.clone(),
                 ClassDef {
                     checked,
+                    weak,
                     imported: false,
                     hierarchy,
                     data: Self::data_class_record(class),
@@ -1329,6 +1380,7 @@ impl TypeChecker {
                         class: id.clone(),
                         name: property.name.clone(),
                         is_var: property.is_var,
+                        is_weak: false,
                         delegate: Some(delegate.by_span),
                         initializer: delegate.expr.clone(),
                     }))),
@@ -1383,6 +1435,7 @@ impl TypeChecker {
                             class: id.clone(),
                             name: property.name.clone(),
                             is_var: property.is_var,
+                            is_weak: property.is_weak(),
                             delegate: None,
                             initializer: initializer.clone(),
                         }))),
@@ -1412,6 +1465,7 @@ impl TypeChecker {
             default_getter: !is_delegated && getter.is_none(),
             default_setter: !is_delegated && property.is_var && setter.is_none(),
             is_delegated,
+            is_weak: property.is_weak(),
             getter,
             setter,
             span: property.span,
@@ -1690,6 +1744,7 @@ impl TypeChecker {
                         default_getter,
                         default_setter,
                         is_delegated: false,
+                        is_weak: property.is_weak,
                         getter,
                         setter,
                         span: Span::dummy(),
@@ -2242,6 +2297,11 @@ impl TypeChecker {
             return;
         }
         let ty = self.property_type_of(value, &pending.name, pending.initializer.span, false);
+        let ty = if pending.is_weak {
+            self.infer_weak_type(ty, pending.initializer.span, false)
+        } else {
+            ty
+        };
         self.env.exit_scope();
         self.constructing = saved_constructing;
         self.class_scope = saved_scope;
@@ -2455,6 +2515,14 @@ impl TypeChecker {
         let target = self.this_storage(this, id, index, name, span);
         let storage = self.ty(target);
         let value = self.coerce_to(value, &storage);
+        let value = if self.types.is_weak_property(id, index)
+            && storage != Type::Error
+            && self.ty(value) != Type::Error
+        {
+            self.add(ExpressionKind::WeakMake { value }, storage, span)
+        } else {
+            value
+        };
         self.builder.add_statement(
             TreeStatementKind::Assign {
                 target,
@@ -3019,6 +3087,11 @@ impl TypeChecker {
                                 initializer.span,
                                 true,
                             );
+                            let ty = if property.is_weak() {
+                                self.infer_weak_type(ty, initializer.span, true)
+                            } else {
+                                ty
+                            };
                             self.set_property_type(id, &property.name, ty);
                             self.inference.insert(key, Inference::Done);
                             value
@@ -3797,6 +3870,7 @@ impl TypeChecker {
                         .property_type(&id, &[], index)
                         .unwrap_or(Type::Error),
                     checked: self.types.is_checked_property(&id, index),
+                    is_weak: self.types.is_weak_property(&id, index),
                     capture: self.capture_record(&id, name).map(|(index, record)| {
                         prism_typed_tree::PropertyCapture {
                             index,
@@ -3878,15 +3952,18 @@ impl TypeChecker {
                     || self.is_stable_place(*pointer)
             }
             ExpressionKind::Field { base, index, .. } => {
-                let is_var = match self.builder.type_of(*base) {
-                    Type::Struct { id, .. } => self
-                        .types
-                        .struct_fields(id)
-                        .and_then(|fields| fields.get(*index))
-                        .is_none_or(|(_, is_var, _)| *is_var),
+                let unstable = match self.builder.type_of(*base) {
+                    Type::Struct { id, .. } => {
+                        self.types.is_weak_property(id, *index)
+                            || self
+                                .types
+                                .struct_fields(id)
+                                .and_then(|fields| fields.get(*index))
+                                .is_none_or(|(_, is_var, _)| *is_var)
+                    }
                     _ => true,
                 };
-                !is_var && self.is_stable_place(*base)
+                !unstable && self.is_stable_place(*base)
             }
             ExpressionKind::NonNullPayload { nullable: inner }
             | ExpressionKind::SmartCast { place: inner }
@@ -3920,6 +3997,8 @@ impl TypeChecker {
         // The receiver's arguments, outside the class's own body (D3 of `generic-classes`).
         let object_ty = self.ty(object);
         let arguments = self.member_arguments(&object_ty, id);
+        let is_weak_read = !for_write && self.types.is_weak_property(id, index);
+        let weak_base_text = is_weak_read.then(|| self.place_text(object)).flatten();
         let object = if self.builder.kind(object).is_place() && !self.is_stable_place(object) {
             let (ty, at) = (self.ty(object), self.builder.span_of(object));
             let share = self.add(ExpressionKind::Share { place: object }, ty.clone(), at);
@@ -3963,10 +4042,26 @@ impl TypeChecker {
                 index,
                 name: member.to_string(),
             },
-            storage,
+            storage.clone(),
             span,
         );
-        if for_write || !self.types.is_checked_property(id, index) {
+        if for_write {
+            return field;
+        }
+        if is_weak_read {
+            let shown = member
+                .strip_suffix("#field")
+                .unwrap_or(member)
+                .strip_suffix("@capture")
+                .unwrap_or(member);
+            let display = match weak_base_text {
+                Some(base) if base != THIS => format!("{}.{}", base, shown),
+                _ => shown.to_string(),
+            };
+            self.builder.weak_read_spans.insert(span, display);
+            return self.add(ExpressionKind::WeakRead { storage: field }, storage, span);
+        }
+        if !self.types.is_checked_property(id, index) {
             return field;
         }
         let payload_ty = match &arguments {

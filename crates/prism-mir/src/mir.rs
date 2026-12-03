@@ -937,6 +937,14 @@ pub enum Rvalue {
     /// by one unless the place holds `null`. It calls nothing and ends no block; the borrow
     /// checker sees a read of the place.
     Share(Place),
+    /// Builds or retains a weak cell for the nullable class or interface value at `place`
+    /// (`weak-references` D1, D2). Reads `place` without moving it and produces an owned
+    /// nullable weak cell reference.
+    WeakMake(Place),
+    /// Reads the nullable weak cell at `place`, returning an owned strong reference to its
+    /// target or `null` if the cell is null or cleared (`weak-references` D1, D2). Reads
+    /// `place` without moving it.
+    WeakRead(Place),
     /// A struct or variant built from its fields, in declaration order.
     Aggregate(AggregateKind, Vec<Operand>),
     /// `T` to `T?`: sets the tag.

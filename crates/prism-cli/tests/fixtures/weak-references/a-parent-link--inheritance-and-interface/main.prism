@@ -1,0 +1,76 @@
+// expect: ok
+// run: 0
+import /prism/core
+import /prism/core/comparable
+
+interface HasParent {
+    val parent: Item?
+}
+
+interface Listener {
+    fun ping(): String
+}
+
+class Item(val name: String, @Weak override val parent: Item?) : HasParent
+
+class Sink(val tag: String) : Listener {
+    override fun ping(): String = tag
+}
+
+class Host {
+    @Weak
+    var listener: Listener? = null
+
+    @Weak
+    var secret: Item? = null
+        private set
+
+    fun setSecret(item: Item?) {
+        secret = item
+    }
+}
+
+data class Entry(val id: Int, @Weak val owner: Item?)
+
+fun main() {
+    // 1. `@Weak override val` implementing an interface property.
+    var p: Item? = Item("parent", null)
+    val c = Item("child", p)
+    val hp: HasParent = c
+    println(hp.parent?.name ?: "gone")
+    p = null
+    println(hp.parent?.name ?: "gone")
+
+    // 2. Interface-typed `@Weak` property and `private set`.
+    val host = Host()
+    var s: Sink? = Sink("ok")
+    host.listener = s
+    println(host.listener?.ping() ?: "gone")
+    s = null
+    println(host.listener?.ping() ?: "gone")
+
+    var sec: Item? = Item("vault", null)
+    host.setSecret(sec)
+    println(host.secret?.name ?: "gone")
+    sec = null
+    println(host.secret?.name ?: "gone")
+
+    // 3. Interface-typed `@Weak` holding immediates, boxes, and static/heap strings via Comparable.
+    @Weak var cmp: Comparable<Int>? = 7
+    println(cmp?.compareTo(5) ?: -99)
+    @Weak var cmpLong: Comparable<Long>? = 10L
+    println(cmpLong?.compareTo(10L) ?: -99)
+    @Weak var cmpStr: Comparable<String>? = "abc"
+    println(cmpStr?.compareTo("abc") ?: -99)
+
+    // 4. Data class with `@Weak` property: equals, hashCode, toString, copy, identity `===`.
+    var owner: Item? = Item("box", null)
+    val e1 = Entry(1, owner)
+    val e2 = Entry(1, owner)
+    println(e1 == e2)
+    println(e1 === e2)
+    println(e1.hashCode() == e2.hashCode())
+    owner = null
+    println(e1 == Entry(1, null))
+    println(e1.toString())
+}

@@ -1,0 +1,13 @@
+// expect: E4006
+import /prism/collections/mutable_list_of
+
+class Comment(@Weak val parent: Comment?) {
+    val replies: MutableList<Comment> = mutableListOf()
+
+    fun parentReplyCount(): Int {
+        if (parent != null) {
+            return parent.replies.size
+        }
+        return 0
+    }
+}

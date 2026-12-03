@@ -87,6 +87,7 @@ mod statements;
 mod structs;
 mod templates;
 mod type_arguments;
+mod weak;
 mod words;
 
 use bodies::{Inference, InferenceKey};

@@ -1,0 +1,59 @@
+// expect: ok
+// run: 0
+import /prism/core
+
+interface Callback {
+    fun call(): String
+}
+
+class Controller(val name: String) {
+    var onClick: (() -> String)? = null
+    var listener: Callback? = null
+}
+
+fun makeHandler(initial: Controller): () -> String {
+    @Weak val nav = initial
+    return { nav?.name ?: "gone" }
+}
+
+fun makeObjectCallback(initial: Controller): Callback {
+    @Weak val nav = initial
+    return object : Callback {
+        override fun call(): String = nav?.name ?: "gone"
+    }
+}
+
+fun main() {
+    // 1. Owning lambda capturing a `@Weak val` local does not keep the target alive.
+    var c1: Controller? = Controller("home")
+    val handler: () -> String = if (c1 != null) makeHandler(c1) else ({ "none" })
+    println(handler())
+    c1 = null
+    println(handler())
+
+    // 2. Owning lambda stored on the target itself via `@Weak val` breaks the cycle.
+    val self = Controller("self")
+    @Weak val weakSelf = self
+    self.onClick = { weakSelf?.name ?: "gone" }
+    val fn = self.onClick
+    println(if (fn != null) fn() else "none")
+
+    // 3. Reassigned `@Weak var` local captured by an owning lambda (shared cell of weak cell).
+    var t1: Controller? = Controller("first")
+    var t2: Controller? = Controller("second")
+    @Weak var current: Controller? = t1
+    val readCurrent: () -> String = { current?.name ?: "gone" }
+    println(readCurrent())
+    current = t2
+    t1 = null
+    println(readCurrent())
+    t2 = null
+    println(readCurrent())
+
+    // 4. Anonymous object capturing a `@Weak val` local does not keep the target alive.
+    var c2: Controller? = Controller("settings")
+    val cb = if (c2 != null) makeObjectCallback(c2) else null
+    println(cb?.call() ?: "none")
+    c2 = null
+    println(cb?.call() ?: "none")
+}

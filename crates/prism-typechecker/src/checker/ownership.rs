@@ -520,6 +520,18 @@ impl TypeChecker {
                 if ty == Type::Error {
                     return self.error_node(vec![value], span);
                 }
+                if matches!(self.builder.kind(value), ExpressionKind::WeakRead { .. }) {
+                    self.errors.push(TypeError::ImmutabilityViolation {
+                        message: "cannot take mutable borrow '&mut' of a '@Weak' reference"
+                            .to_string(),
+                        span,
+                        help: Some(
+                            "a '@Weak' reference is read as a temporary value; assign to it directly or bind it into a 'var'"
+                                .to_string(),
+                        ),
+                    });
+                    return self.error_node(vec![value], span);
+                }
                 if self.reject_guard_mutation(inner, span) {
                     return self.error_node(vec![value], span);
                 }

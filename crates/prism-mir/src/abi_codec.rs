@@ -406,6 +406,7 @@ impl Codec for AbiProperty {
             default_getter,
             default_setter,
             compose_getter,
+            is_weak,
         } = self;
         visibility.encode(encoder);
         modifiers.encode(encoder);
@@ -416,6 +417,7 @@ impl Codec for AbiProperty {
         default_getter.encode(encoder);
         default_setter.encode(encoder);
         compose_getter.encode(encoder);
+        is_weak.encode(encoder);
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
         Some(AbiProperty {
@@ -428,6 +430,7 @@ impl Codec for AbiProperty {
             default_getter: decoder.decode()?,
             default_setter: decoder.decode()?,
             compose_getter: decoder.decode()?,
+            is_weak: decoder.decode()?,
         })
     }
 }
@@ -949,6 +952,7 @@ mod tests {
                 default_getter: true,
                 default_setter: false,
                 compose_getter: true,
+                is_weak: true,
             }],
             nested: vec!["C.D".to_string()],
             type_parameters: vec![parameter.clone()],

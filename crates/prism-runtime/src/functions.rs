@@ -60,7 +60,8 @@ use crate::unwind::{
     prism_rt_protected_call, prism_rt_protected_call1, prism_rt_protected_call2, prism_rt_unwind,
 };
 use crate::weak::{
-    prism_rt_weak_make, prism_rt_weak_make_word, prism_rt_weak_read, prism_rt_weak_read_word,
+    prism_rt_weak_equals, prism_rt_weak_make, prism_rt_weak_make_word, prism_rt_weak_read,
+    prism_rt_weak_read_word,
 };
 use crate::word::{
     prism_rt_box_double, prism_rt_box_long, prism_rt_class_is, prism_rt_double_hash,
@@ -1027,6 +1028,14 @@ pub static RUNTIME_FUNCTIONS: &[RuntimeFunction] = &[
         result: Some(I64),
         never_returns: false,
         raises: false,
+    },
+    RuntimeFunction {
+        name: "prism_rt_weak_equals",
+        address: RuntimeAddress(prism_rt_weak_equals as *const u8),
+        parameters: &[I64, I64],
+        result: Some(I8),
+        never_returns: false,
+        raises: true,
     },
     RuntimeFunction {
         name: "prism_rt_box_long",

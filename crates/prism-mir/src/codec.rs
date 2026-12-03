@@ -740,6 +740,7 @@ impl Codec for TypeTable {
             id.encode(encoder);
             let class = self.class(id).expect("a recorded class");
             class.checked.encode(encoder);
+            class.weak.encode(encoder);
             class.imported.encode(encoder);
             class.hierarchy.encode(encoder);
             class.data.encode(encoder);
@@ -813,6 +814,7 @@ impl Codec for TypeTable {
             let id: NominalId = decoder.decode()?;
             let class = prism_typed_tree::ClassDef {
                 checked: decoder.decode()?,
+                weak: decoder.decode()?,
                 imported: decoder.decode()?,
                 hierarchy: decoder.decode()?,
                 data: decoder.decode()?,
@@ -1815,6 +1817,14 @@ impl Codec for Rvalue {
                 encoder.u8(22);
                 place.encode(encoder);
             }
+            Rvalue::WeakMake(place) => {
+                encoder.u8(23);
+                place.encode(encoder);
+            }
+            Rvalue::WeakRead(place) => {
+                encoder.u8(24);
+                place.encode(encoder);
+            }
         }
     }
     fn decode(decoder: &mut Decoder) -> Option<Self> {
@@ -1849,6 +1859,8 @@ impl Codec for Rvalue {
             20 => Rvalue::ErrorMatches(decoder.decode()?, decoder.decode()?),
             21 => Rvalue::ErrorIsFatal(decoder.decode()?),
             22 => Rvalue::TakeNullable(decoder.decode()?),
+            23 => Rvalue::WeakMake(decoder.decode()?),
+            24 => Rvalue::WeakRead(decoder.decode()?),
             _ => return None,
         })
     }

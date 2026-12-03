@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'replies' on type 'Comment?'
+  --> main.prism:9:20
+    9 |             return parent.replies.size
+      |                    ^
+   = help: 'parent' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = parent ?: return') or use 'parent?.replies'

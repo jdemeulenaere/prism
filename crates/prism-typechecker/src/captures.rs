@@ -786,6 +786,8 @@ impl<'a> Graph<'a> {
             | ExpressionKind::Move { place: child }
             | ExpressionKind::Copy { place: child }
             | ExpressionKind::Share { place: child }
+            | ExpressionKind::WeakMake { value: child }
+            | ExpressionKind::WeakRead { storage: child }
             | ExpressionKind::Borrow { place: child, .. }
             | ExpressionKind::Coerce { value: child, .. }
             | ExpressionKind::SafeNavigation { chain: child, .. }

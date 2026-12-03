@@ -116,12 +116,13 @@ impl TypedFile {
                         }
                         writeln!(
                             out,
-                            "  property {} {} {}: {}{}",
+                            "  property {} {} {}: {}{}{}",
                             index,
                             if property.is_var { "var" } else { "val" },
                             property.name,
                             property.ty,
-                            if property.checked { " checked" } else { "" }
+                            if property.checked { " checked" } else { "" },
+                            if property.is_weak { " weak" } else { "" }
                         )
                         .unwrap();
                     }
@@ -314,6 +315,9 @@ impl Printer<'_> {
             let kind = match local.kind {
                 LocalKind::Receiver => "receiver",
                 LocalKind::Parameter => "parameter",
+                LocalKind::Let if local.is_weak && local.is_cell => "var, weak, cell",
+                LocalKind::Let if local.is_weak && local.mutable => "var, weak",
+                LocalKind::Let if local.is_weak => "val, weak",
                 LocalKind::Let if local.is_cell => "var, cell",
                 LocalKind::Let if local.mutable => "var",
                 LocalKind::Let => "val",
@@ -373,6 +377,8 @@ impl Printer<'_> {
             ExpressionKind::Move { .. } => "move".to_string(),
             ExpressionKind::Copy { .. } => "copy".to_string(),
             ExpressionKind::Share { .. } => "share".to_string(),
+            ExpressionKind::WeakMake { .. } => "weak make".to_string(),
+            ExpressionKind::WeakRead { .. } => "weak read".to_string(),
             ExpressionKind::Borrow {
                 mutable, origin, ..
             } => format!(
@@ -608,6 +614,8 @@ impl Printer<'_> {
             ExpressionKind::Move { place }
             | ExpressionKind::Copy { place }
             | ExpressionKind::Share { place } => self.expression(*place, depth, ""),
+            ExpressionKind::WeakMake { value } => self.expression(*value, depth, ""),
+            ExpressionKind::WeakRead { storage } => self.expression(*storage, depth, ""),
             ExpressionKind::Borrow { place, .. } => self.expression(*place, depth, ""),
             ExpressionKind::SafeNavigation { chain, .. } => self.expression(*chain, depth, ""),
             ExpressionKind::Coerce { value, .. } | ExpressionKind::TypeTest { value, .. } => {
@@ -1067,6 +1075,7 @@ pub(crate) mod tests {
             ty: Type::Int,
             mutable: false,
             is_cell: false,
+            is_weak: false,
             kind: LocalKind::Parameter,
             is_inline_parameter: false,
             span: span(1, 7),

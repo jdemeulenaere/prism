@@ -849,9 +849,15 @@ impl Parser {
             let annotated_property = ahead > 0
                 && (matches!(
                     self.peek_ahead(ahead),
-                    TokenKind::Val | TokenKind::Var | TokenKind::Private | TokenKind::Public
+                    TokenKind::Val
+                        | TokenKind::Var
+                        | TokenKind::Private
+                        | TokenKind::Package
+                        | TokenKind::Public
                 ) || matches!(self.peek_ahead(ahead), TokenKind::Ident(word)
-                        if (is_inheritance_modifier(word) || word == PROTECTED)
+                        if (is_inheritance_modifier(word)
+                            || word == PROTECTED
+                            || word == super::INTERNAL)
                             && self.continues_declaration(ahead + 1)));
             let leading = if annotated_property {
                 self.parse_annotations(AnnotationPlace::Parameter)?

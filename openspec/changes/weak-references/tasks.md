@@ -10,9 +10,9 @@ Each group is one commit or a few, green on its own (`cargo fmt --all -- --check
 - [x] 2.2 Destruction clears the cell before the drop entry; Rust tests for every order of target, holders and `clear`
 
 ## 3. `@Weak` properties and locals
-- [ ] 3.1 The annotation accepted in workspace files on properties and locals (D5), its type rules and `E4029`; the ABI's marker
-- [ ] 3.2 Reads and writes lowered through the entries; a weak property is not a stable value, with its help
-- [ ] 3.3 The trace entry and the leak report skip weak properties
+- [x] 3.1 The annotation accepted in workspace files on properties and locals (D5), its type rules and `E4029`; the ABI's marker
+- [x] 3.2 Reads and writes lowered through the entries; a weak property is not a stable value, with its help
+- [x] 3.3 The trace entry and the leak report skip weak properties
 
 ## 4. `WeakReference`
 - [ ] 4.1 `/prism/core/weak_reference.prism`; cases against Kotlin twins for `get`, `clear`, a referent that is gone, a number

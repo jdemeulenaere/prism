@@ -55,14 +55,18 @@ impl TypeChecker {
     pub(super) fn check_local(
         &mut self,
         is_var: bool,
+        is_weak: bool,
         name: &str,
         annotation: Option<&prism_ast::types::Type>,
         initializer: &Expr,
         span: Span,
     ) -> StatementId {
-        let (initializer, var_ty) = if let Some(a) = annotation {
+        let (mut initializer, var_ty) = if let Some(a) = annotation {
             self.check_annotation_names(a);
             let expected = self.lower_type(a);
+            if is_weak {
+                self.check_weak_type(&expected, a.span);
+            }
             let id = self.with_consuming(true, |c| c.check_expr(initializer, &expected));
             (id, expected)
         } else {
@@ -89,17 +93,36 @@ impl TypeChecker {
             }
         };
 
+        let var_ty = if is_weak && annotation.is_none() {
+            let weak_ty = self.infer_weak_type(var_ty, span, true);
+            if weak_ty != self.ty(initializer) && weak_ty != Type::Error {
+                initializer = self.coerce_to(initializer, &weak_ty);
+            }
+            weak_ty
+        } else {
+            var_ty
+        };
+        if is_weak && var_ty != Type::Error && self.ty(initializer) != Type::Error {
+            initializer = self.add(
+                ExpressionKind::WeakMake { value: initializer },
+                var_ty.clone(),
+                span,
+            );
+        }
+
         let mutability = if is_var {
             Mutability::Var
         } else {
             Mutability::Val
         };
-        let sym = self.bind_local(name, var_ty, mutability, LocalKind::Let, span);
+        let sym = self.bind_local_weak(name, var_ty, mutability, LocalKind::Let, is_weak, span);
         let local = Self::local_of(&sym).expect("a bound local");
         self.define_local(sym);
         // A local of nullable type initialized by a value that is not `null` is not `null`
-        // (D2 of `smart-casts`).
-        self.learn_from_initializer(local, initializer);
+        // (D2 of `smart-casts`), except a `@Weak` local whose target may be gone by the next read.
+        if !is_weak {
+            self.learn_from_initializer(local, initializer);
+        }
         self.builder
             .add_statement(TreeStatementKind::Let { local, initializer }, span)
     }
@@ -140,7 +163,18 @@ impl TypeChecker {
                 ty,
                 initializer,
                 delegate: None,
-            } => self.check_local(*is_var, name, ty.as_ref(), initializer, statement.span),
+            } => {
+                let is_weak =
+                    prism_ast::has_annotation(&statement.annotations, prism_ast::WEAK_ANNOTATION);
+                self.check_local(
+                    *is_var,
+                    is_weak,
+                    name,
+                    ty.as_ref(),
+                    initializer,
+                    statement.span,
+                )
+            }
             StatementKind::Destructure {
                 is_var,
                 entries,
@@ -620,6 +654,7 @@ impl TypeChecker {
         let declaration_span = declared.span.merge(initializer.span);
         let declaration = self.with_origin(Origin::Value, |c| {
             c.check_local(
+                false,
                 false,
                 &declared.name,
                 declared.ty.as_ref(),

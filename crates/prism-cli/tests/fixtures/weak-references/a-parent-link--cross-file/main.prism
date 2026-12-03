@@ -1,0 +1,30 @@
+// expect: ok
+// run: 0
+import /prism/core
+import model
+
+class Sub : Base() {
+    @Weak
+    override var link: Node? = null
+}
+
+fun main() {
+    var root: Node? = Node("root", null)
+    val child = Node("child", root)
+    println(child.parent?.name ?: "gone")
+    root = null
+    println(child.parent?.name ?: "gone")
+
+    var extra: Node? = Node("extra", null)
+    child.parent = extra
+    println(child.parent?.name ?: "gone")
+    extra = null
+    println(child.parent?.name ?: "gone")
+
+    var target: Node? = Node("linked", null)
+    val base: Base = Sub()
+    base.link = target
+    println(base.link?.name ?: "gone")
+    target = null
+    println(base.link?.name ?: "gone")
+}

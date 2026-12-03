@@ -281,6 +281,9 @@ pub struct ClassDef {
     /// For each stored property, whether it is stored in checked form (D13 of `classes`): its
     /// field is then the nullable of its declared type, `null` until it is initialized.
     pub checked: Vec<bool>,
+    /// For each stored property, whether it is annotated `@Weak` (`weak-references` D2): its
+    /// field stores a nullable weak cell pointer, skipped by tracing and cycle reports.
+    pub weak: Vec<bool>,
     /// Whether another file declares the class. Its contents then list only the stored
     /// properties its ABI entry gives, in the entry's order: their positions are not the
     /// object's, which no other file's code knows (D18 of `classes`).
@@ -558,6 +561,13 @@ impl TypeTable {
             .is_some_and(|class| class.checked.get(index).copied().unwrap_or(false))
     }
 
+    /// Whether the stored property `index` of class `id` is annotated `@Weak`
+    /// (`weak-references` D2).
+    pub fn is_weak_property(&self, id: &NominalId, index: usize) -> bool {
+        self.class(id)
+            .is_some_and(|class| class.weak.get(index).copied().unwrap_or(false))
+    }
+
     /// Sets the storage of the stored property `index` of class `id`, whose type the checker
     /// inferred after it recorded the class: the field's type and whether it is checked.
     pub fn set_class_property(
@@ -602,9 +612,11 @@ impl TypeTable {
                             let mut any = false;
                             for (index, (name, _, ty)) in fields.iter().enumerate() {
                                 let is_checked = class.checked.get(index).copied().unwrap_or(false);
+                                let is_weak = class.weak.get(index).copied().unwrap_or(false);
                                 let is_synthetic =
                                     name.ends_with("#delegate") || name.contains('@');
                                 let candidate = !is_checked
+                                    && !is_weak
                                     && !is_synthetic
                                     && match ty {
                                         Type::Nullable(inner) => match inner.as_ref() {

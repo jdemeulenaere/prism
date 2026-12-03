@@ -1589,6 +1589,8 @@ pub(crate) fn renumber_locals(body: &mut Body, first: usize, by: usize) {
                         Rvalue::Borrow { place: p, .. }
                         | Rvalue::Discriminant(p)
                         | Rvalue::Share(p)
+                        | Rvalue::WeakMake(p)
+                        | Rvalue::WeakRead(p)
                         | Rvalue::ErrorMatches(p, _)
                         | Rvalue::ErrorIsFatal(p)
                         | Rvalue::TakeNullable(p) => place(p, &shift),

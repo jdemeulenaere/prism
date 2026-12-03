@@ -468,6 +468,8 @@ pub fn external_lent_argument(name: &str, index: usize) -> bool {
             | ("prism_ui_register_measure_policy", 0)
             | ("prism_ui_register_node_measure_policy", 0)
             | ("prism_ui_run_app", 3..=5)
+            | ("prism_rt_weak_make_word", 0)
+            | ("prism_rt_weak_read_word", 0)
     )
 }
 
@@ -493,6 +495,8 @@ pub fn may_lend_arguments(callee: &Callee) -> bool {
                         | "prism_ui_register_measure_policy"
                         | "prism_ui_register_node_measure_policy"
                         | "prism_ui_run_app"
+                        | "prism_rt_weak_make_word"
+                        | "prism_rt_weak_read_word"
                 )
         )
 }
@@ -3429,6 +3433,8 @@ fn rvalue_moves(rvalue: &Rvalue) -> Vec<&Place> {
         Rvalue::Borrow { .. }
         | Rvalue::Discriminant(_)
         | Rvalue::Share(_)
+        | Rvalue::WeakMake(_)
+        | Rvalue::WeakRead(_)
         | Rvalue::TryResult
         | Rvalue::CaughtError
         | Rvalue::ErrorMatches(..)
@@ -3504,6 +3510,8 @@ fn replace_move(rvalue: &mut Rvalue, place: &Place, share: LocalId) {
         Rvalue::Borrow { .. }
         | Rvalue::Discriminant(_)
         | Rvalue::Share(_)
+        | Rvalue::WeakMake(_)
+        | Rvalue::WeakRead(_)
         | Rvalue::TryResult
         | Rvalue::CaughtError
         | Rvalue::ErrorMatches(..)
@@ -4821,6 +4829,8 @@ fn visit_rvalue(rvalue: &Rvalue, mut visit: impl FnMut(LocalId, Touch)) {
         Rvalue::Borrow { place, .. }
         | Rvalue::Discriminant(place)
         | Rvalue::Share(place)
+        | Rvalue::WeakMake(place)
+        | Rvalue::WeakRead(place)
         | Rvalue::ErrorMatches(place, _)
         | Rvalue::ErrorIsFatal(place) => {
             visit(place.local, Touch::Use);
@@ -4875,6 +4885,8 @@ fn visit_rvalue_moves(rvalue: &Rvalue, mut visit: impl FnMut(LocalId)) {
         Rvalue::Borrow { .. }
         | Rvalue::Discriminant(_)
         | Rvalue::Share(_)
+        | Rvalue::WeakMake(_)
+        | Rvalue::WeakRead(_)
         | Rvalue::TryResult
         | Rvalue::CaughtError
         | Rvalue::ErrorMatches(..)

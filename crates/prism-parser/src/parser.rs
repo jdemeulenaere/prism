@@ -788,6 +788,12 @@ impl Parser {
                 return Err(Self::composable_marks_nothing(span));
             }
         }
+        if name == WEAK_ANNOTATION && (arguments.is_some() || target.is_some()) {
+            return Err(ParseError::new(
+                "The annotation '@Weak' takes no arguments and no use-site target; write '@Weak' alone",
+                span,
+            ));
+        }
         if is_library_annotation(&name) {
             if arguments.is_some() || target.is_some() {
                 return Err(ParseError::new(

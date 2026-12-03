@@ -176,6 +176,7 @@ impl TypeChecker {
             ty: delegate_ty.clone(),
             mutable: false,
             is_cell: false,
+            is_weak: false,
             kind: LocalKind::Let,
             is_inline_parameter: false,
             span,

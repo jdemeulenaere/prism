@@ -50,6 +50,8 @@ pub enum SymbolKind {
         /// Index into `BodyBuilder::delegated_locals` when this binding is a delegated local
         /// (`val`/`var x by e`, D2 of `property-delegation`).
         delegated: Option<u32>,
+        /// Whether this local binding is annotated `@Weak` (`weak-references` D2).
+        is_weak: bool,
         /// The defining module, for a top-level `val` or a payload-free variant.
         module: Option<String>,
     },
@@ -122,6 +124,7 @@ impl Symbol {
                 defining_package: None,
                 local: None,
                 delegated: None,
+                is_weak: false,
                 module: None,
             },
             span,
@@ -144,6 +147,7 @@ impl Symbol {
                 defining_package: None,
                 local: None,
                 delegated: Some(delegated),
+                is_weak: false,
                 module: None,
             },
             span,
@@ -167,6 +171,7 @@ impl Symbol {
                 defining_package,
                 local: None,
                 delegated: None,
+                is_weak: false,
                 module: None,
             },
             span,
@@ -301,6 +306,14 @@ impl Symbol {
     pub fn with_local(mut self, id: LocalId) -> Self {
         if let SymbolKind::Variable { local, .. } = &mut self.kind {
             *local = Some(id);
+        }
+        self
+    }
+
+    /// Marks the variable symbol as `@Weak` (`weak-references` D2).
+    pub fn with_weak(mut self, weak: bool) -> Self {
+        if let SymbolKind::Variable { is_weak, .. } = &mut self.kind {
+            *is_weak = weak;
         }
         self
     }

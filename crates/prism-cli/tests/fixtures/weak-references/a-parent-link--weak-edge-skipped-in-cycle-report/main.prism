@@ -1,0 +1,24 @@
+// expect: ok
+// run: 102
+// injection: leaves a cycle
+class StrongA {
+    var b: StrongB? = null
+
+    @Weak
+    var observer: Observer? = null
+}
+
+class StrongB {
+    var a: StrongA? = null
+}
+
+class Observer(val tag: String)
+
+fun main() {
+    val obs = Observer("watched")
+    val a = StrongA()
+    val b = StrongB()
+    a.b = b
+    b.a = a
+    a.observer = obs
+}

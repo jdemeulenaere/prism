@@ -1,0 +1,16 @@
+// expect: ok
+// run: 0
+// watch: edits
+import /prism/core
+
+class Node(val name: String) {
+    @Weak
+    var parent: Node? = null
+}
+
+fun main() {
+    val root = Node("root")
+    val child = Node("child")
+    child.parent = root
+    println(child.parent?.name ?: "none")
+}

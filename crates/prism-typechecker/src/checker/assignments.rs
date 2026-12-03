@@ -42,6 +42,18 @@ impl TypeChecker {
                 Ok(sym) => {
                     let sym = sym.clone();
                     match &sym.kind {
+                        SymbolKind::Variable {
+                            ty,
+                            mutability,
+                            local: Some(local),
+                            is_weak: true,
+                            ..
+                        } if !compound => {
+                            self.builder.use_local(*local, target.span);
+                            let node =
+                                self.add(ExpressionKind::Local(*local), ty.clone(), target.span);
+                            (node, ty.clone(), *mutability == Mutability::Var)
+                        }
                         SymbolKind::Variable { ty, mutability, .. } => {
                             let node = self.symbol_node(&sym, name, target.span);
                             (node, ty.clone(), *mutability == Mutability::Var)
@@ -303,7 +315,7 @@ impl TypeChecker {
             self.recheck_place(target);
             let non_null = self.assigned_non_null(value);
             self.place_written(target, span);
-            if non_null {
+            if non_null && !self.is_weak_target(target) {
                 self.learn_from_assignment(target);
             }
         }
@@ -416,6 +428,14 @@ impl TypeChecker {
             } else {
                 self.coerce_to(value_id, &storage)
             }
+        } else {
+            value_id
+        };
+        let value_id = if self.is_weak_target(target_id)
+            && storage != Type::Error
+            && self.ty(value_id) != Type::Error
+        {
+            self.add(ExpressionKind::WeakMake { value: value_id }, storage, span)
         } else {
             value_id
         };

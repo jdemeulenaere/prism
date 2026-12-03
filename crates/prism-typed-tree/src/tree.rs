@@ -84,6 +84,8 @@ pub struct ClassProperty {
     pub ty: Type,
     /// Whether the property is stored in checked form (D13 of `classes`).
     pub checked: bool,
+    /// Whether the property is annotated `@Weak` (`weak-references` D2).
+    pub is_weak: bool,
     /// What it holds when it is a capture of an object expression (D18 of
     /// `interfaces-and-inheritance`).
     pub capture: Option<PropertyCapture>,
@@ -453,6 +455,9 @@ pub struct Local {
     /// `shared-function-values`): a `var` captured by an owning lambda and assigned after its
     /// declaration.
     pub is_cell: bool,
+    /// Whether the binding is annotated `@Weak` (`weak-references` D2): its storage holds a
+    /// nullable pointer to a weak cell rather than a direct strong reference.
+    pub is_weak: bool,
     pub kind: LocalKind,
     /// Whether this binding is an inline parameter of an `inline fun`: a function-typed
     /// parameter that is neither `noinline` nor `crossinline` (`shared-function-values` D4).
@@ -548,6 +553,13 @@ pub enum ExpressionKind {
     /// class type or its nullable, is read and stays as it was, and the object's count grows
     /// by one, unless the place holds `null`.
     Share { place: ExpressionId },
+    /// Converts a nullable class or interface value `value` into the nullable weak cell stored
+    /// in a `@Weak` property or local (`weak-references` D1, D2). Not a place.
+    WeakMake { value: ExpressionId },
+    /// Reads a `@Weak` property or local `storage` (a place holding a nullable weak cell),
+    /// returning an owned strong reference to the target or `null` if the target is gone
+    /// (`weak-references` D1, D2). Not a place.
+    WeakRead { storage: ExpressionId },
     /// A borrow of the place.
     Borrow {
         mutable: bool,
@@ -726,6 +738,8 @@ impl ExpressionKind {
             ExpressionKind::SmartCast { place } => vec![*place],
             ExpressionKind::PropertyPayload { storage, .. } => vec![*storage],
             ExpressionKind::Share { place } => vec![*place],
+            ExpressionKind::WeakMake { value } => vec![*value],
+            ExpressionKind::WeakRead { storage } => vec![*storage],
             ExpressionKind::Temporary { value }
             | ExpressionKind::Coerce { value, .. }
             | ExpressionKind::TypeTest { value, .. }

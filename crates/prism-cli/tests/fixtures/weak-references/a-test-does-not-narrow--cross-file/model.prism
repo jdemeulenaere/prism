@@ -1,0 +1,1 @@
+public class Node(public val name: String, @Weak public val parent: Node?)

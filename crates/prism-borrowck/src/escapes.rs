@@ -540,6 +540,8 @@ fn visit_rvalue_reads(rvalue: &Rvalue, fallback: Span, mut visit: impl FnMut(&Pl
         Rvalue::Borrow { place, .. }
         | Rvalue::Discriminant(place)
         | Rvalue::Share(place)
+        | Rvalue::WeakMake(place)
+        | Rvalue::WeakRead(place)
         | Rvalue::ErrorMatches(place, _)
         | Rvalue::ErrorIsFatal(place)
         | Rvalue::TakeNullable(place) => visit(place, fallback),

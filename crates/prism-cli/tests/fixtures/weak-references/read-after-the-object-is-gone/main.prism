@@ -1,0 +1,31 @@
+// expect: ok
+// run: 0
+import /prism/collections/mutable_list_of
+import /prism/core
+
+class Comment(val text: String, @Weak val parent: Comment?) {
+    val replies: MutableList<Comment> = mutableListOf()
+}
+
+fun makeOrphan(): Comment {
+    val root = Comment("root", null)
+    val reply = Comment("reply", root)
+    root.replies.add(reply)
+    println(reply.parent?.text ?: "gone")
+    return reply
+}
+
+fun main() {
+    val orphan = makeOrphan()
+    println(orphan.parent == null)
+    println(orphan.parent?.text ?: "gone")
+
+    @Weak val transient = Comment("transient", null)
+    println(transient == null)
+
+    var holder: Comment? = Comment("scoped", null)
+    @Weak val weakLocal: Comment? = holder
+    println(weakLocal?.text ?: "gone")
+    holder = null
+    println(weakLocal == null)
+}

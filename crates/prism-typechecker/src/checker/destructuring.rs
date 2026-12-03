@@ -148,6 +148,7 @@ impl TypeChecker {
             let reported = self.errors.len();
             let statement = self.check_local(
                 is_var,
+                false,
                 &entry.name,
                 entry.ty.as_ref(),
                 &call,

@@ -1030,18 +1030,27 @@ impl<'m, M: Module> UnitContext<'m, M> {
             hasher.write_u64(fields.len() as u64);
             let mut offsets = Vec::with_capacity(fields.len());
             // By name, so that a class of many properties costs linear time.
-            let declared: HashMap<&str, bool> = self
+            let declared: HashMap<&str, (bool, bool)> = self
                 .file
                 .types
                 .struct_fields(&id)
                 .unwrap_or(&[])
                 .iter()
-                .map(|(name, is_var, _)| (name.as_str(), *is_var))
+                .enumerate()
+                .map(|(index, (name, is_var, _))| {
+                    (
+                        name.as_str(),
+                        (*is_var, self.file.types.is_weak_property(&id, index)),
+                    )
+                })
                 .collect();
             for field in fields {
-                let is_var = declared.get(field.name.as_str()).copied().unwrap_or(false);
+                let (is_var, is_weak) = declared
+                    .get(field.name.as_str())
+                    .copied()
+                    .unwrap_or((false, false));
                 hasher.write_str(&field.name);
-                hasher.write_u8(u8::from(is_var));
+                hasher.write_u8(u8::from(is_var) | (u8::from(is_weak) << 1));
                 hasher.write_u64(u64::from(field.offset));
                 hasher.write_bytes(&self.fingerprints.fingerprint(&field.ty).0);
                 offsets.push((field.name.clone(), field.offset));
@@ -1918,6 +1927,9 @@ impl<'m, M: Module> UnitContext<'m, M> {
                 .map(|c| c.weak_candidates.clone())
                 .unwrap_or_default();
             for (index, field) in fields.iter().enumerate() {
+                if self.file.types.is_weak_property(ancestor, index) {
+                    continue;
+                }
                 if let Some((slot_kind, sub_trace)) = self.trace_slot_for_type(&field.ty, true)? {
                     let mut flags = slot_kind;
                     if weak_candidates.get(index).copied().unwrap_or(false) {

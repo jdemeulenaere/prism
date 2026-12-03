@@ -1,0 +1,33 @@
+// expect: E4029
+class Comment(val text: String)
+
+struct PairStruct(val a: Int)
+
+enum class Color {
+    RED,
+    BLUE
+}
+
+class BadTypes<T : Any>(
+    @Weak val nonNull: Comment,
+    @Weak val text: String?,
+    @Weak val number: Int?,
+    @Weak val flag: Boolean?,
+    @Weak val fn: (() -> Unit)?,
+    @Weak val anyVal: Any?,
+    @Weak val valOnlyData: Point?,
+    @Weak val color: Color?,
+    @Weak val pair: PairStruct?,
+    @Weak val param: T?,
+)
+
+// Forward-declared `val`-only data class must also be rejected.
+data class Point(val x: Int, val y: Int)
+
+fun localBad() {
+    @Weak val a: Comment = Comment("x")
+    @Weak val b: String? = null
+    @Weak val c: Int? = 1
+    @Weak val d = null
+    @Weak val e = "hello"
+}

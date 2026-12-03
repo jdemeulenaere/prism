@@ -464,6 +464,8 @@ impl Printer<'_> {
             ),
             Rvalue::Discriminant(place) => format!("discriminant {}", self.place(place)),
             Rvalue::Share(place) => format!("share {}", self.place(place)),
+            Rvalue::WeakMake(place) => format!("weak_make {}", self.place(place)),
+            Rvalue::WeakRead(place) => format!("weak_read {}", self.place(place)),
             Rvalue::Aggregate(kind, operands) => {
                 let name = match kind {
                     AggregateKind::Struct { .. } => format!("struct {}", kind.ty().qualified()),

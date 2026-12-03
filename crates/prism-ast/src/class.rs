@@ -213,6 +213,13 @@ pub struct ConstructorParam {
     pub span: Span,
 }
 
+impl ConstructorParam {
+    /// Whether this constructor parameter is annotated `@Weak` (`weak-references` D2).
+    pub fn is_weak(&self) -> bool {
+        crate::decl::has_annotation(&self.param.annotations, crate::decl::WEAK_ANNOTATION)
+    }
+}
+
 /// A member of a class body.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[allow(clippy::large_enum_variant)]
@@ -367,6 +374,11 @@ pub struct SecondaryConstructor {
 }
 
 impl PropertyDecl {
+    /// Whether it is annotated `@Weak` (`weak-references` D2).
+    pub fn is_weak(&self) -> bool {
+        crate::decl::has_annotation(&self.annotations, crate::decl::WEAK_ANNOTATION)
+    }
+
     /// Whether it is annotated `@TrackCaller`: the accessors the declaration introduces track
     /// their caller (`state-objects` D10).
     pub fn tracks_caller(&self) -> bool {

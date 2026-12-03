@@ -127,6 +127,9 @@ pub struct AbiProperty {
     pub default_setter: bool,
     /// Whether the written getter is composable.
     pub compose_getter: bool,
+    /// Whether the property is annotated `@Weak` (`weak-references` D2): its backing field holds
+    /// a nullable weak cell rather than a direct strong reference.
+    pub is_weak: bool,
 }
 
 impl AbiProperty {
@@ -395,6 +398,7 @@ fn property(
             .getter
             .as_ref()
             .is_some_and(|getter| getter.is_compose),
+        is_weak: property.is_weak(),
         // An interface's property without a getter, and an abstract one, has no body.
         modifiers: AbiModifiers::of(
             &property.modifiers,
@@ -536,6 +540,7 @@ impl AbiClass {
                         default_getter: true,
                         default_setter: modifier.is_var,
                         compose_getter: false,
+                        is_weak: parameter.is_weak(),
                     });
                 }
             }
@@ -785,7 +790,8 @@ impl AbiClass {
                 u8::from(property.is_var)
                     | u8::from(property.default_getter) << 1
                     | u8::from(property.default_setter) << 2
-                    | u8::from(property.compose_getter) << 3,
+                    | u8::from(property.compose_getter) << 3
+                    | u8::from(property.is_weak) << 4,
             );
             hasher.write_u8(property.modifiers.bits());
             hasher.write_str(property.setter_visibility.as_str());
@@ -918,7 +924,8 @@ impl AbiClass {
                 }
             }
             lines.push(format!(
-                "  {}{}{} {}: {}{}",
+                "  {}{}{}{} {}: {}{}",
+                if property.is_weak { "@Weak " } else { "" },
                 shown(property.visibility),
                 property.modifiers.text(),
                 if property.is_var { "var" } else { "val" },

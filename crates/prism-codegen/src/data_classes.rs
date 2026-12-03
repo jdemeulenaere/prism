@@ -90,6 +90,7 @@ impl DataMember {
 struct Read {
     ty: Type,
     address: Value,
+    is_weak: bool,
 }
 
 /// A part of a string template, as glue fills one.
@@ -399,6 +400,7 @@ impl<M: Module> UnitContext<'_, M> {
                     Read {
                         ty: fields[index].2.lowered_classes(),
                         address,
+                        is_weak: lowering.context.file.types.is_weak_property(id, index),
                     },
                 ));
             }
@@ -418,7 +420,11 @@ impl<M: Module> UnitContext<'_, M> {
                 let reads = properties(&mut lowering, this)?;
                 let mut hash = None;
                 for (_, read) in reads {
-                    let value = lowering.hash(&read.ty, read.address)?;
+                    let value = if read.is_weak {
+                        lowering.weak_hash(read.address)?
+                    } else {
+                        lowering.hash(&read.ty, read.address)?
+                    };
                     hash = Some(match hash {
                         None => value,
                         Some(hash) => {
@@ -446,7 +452,11 @@ impl<M: Module> UnitContext<'_, M> {
                     }
                     text.push_str(&name);
                     text.push('=');
-                    let value = lowering.text_part(&read.ty, read.address)?;
+                    let value = if read.is_weak {
+                        lowering.weak_text_part(read.address)?
+                    } else {
+                        lowering.text_part(&read.ty, read.address)?
+                    };
                     parts.push(lowering.literal(&std::mem::take(&mut text))?);
                     parts.push(value);
                 }
@@ -593,7 +603,14 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
         let left = properties(self, this)?;
         let right = properties(self, other)?;
         for (left, right) in left.iter().zip(&right) {
-            let equal = self.property_equal(&left.ty, left.address, right.address)?;
+            let equal = if left.is_weak {
+                let left_word = self.builder.ins().load(pointer, flags, left.address, 0);
+                let right_word = self.builder.ins().load(pointer, flags, right.address, 0);
+                self.call("prism_rt_weak_equals", &[left_word, right_word])?
+                    .ok_or_else(|| BackendError::new("prism_rt_weak_equals returns nothing"))?
+            } else {
+                self.property_equal(&left.ty, left.address, right.address)?
+            };
             let next = self.builder.create_block();
             self.builder.ins().brif(equal, next, &[], unequal, &[]);
             self.builder.switch_to_block(next);
@@ -646,6 +663,62 @@ impl<M: Module> DataGlue<'_, '_, '_, M> {
                 comparison.equality(ty, left, right)
             }
         }
+    }
+
+    /// Hashes a `@Weak` property at `address` by reading its target, hashing the resulting word
+    /// with pending-error handling, and releasing the temporary target share.
+    fn weak_hash(&mut self, address: Value) -> Result<Value, BackendError> {
+        let pointer = self.context.pointer;
+        let flags = MemFlagsData::trusted();
+        let storage = self.builder.ins().load(pointer, flags, address, 0);
+        let value = self
+            .call("prism_rt_weak_read_word", &[storage])?
+            .ok_or_else(|| BackendError::new("prism_rt_weak_read_word returns nothing"))?;
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            8,
+            3,
+        ));
+        let slot_addr = self.builder.ins().stack_addr(pointer, slot, 0);
+        self.builder.ins().store(flags, value, slot_addr, 0);
+        let entry = if self.pending {
+            "prism_rt_word_hash_pending"
+        } else {
+            "prism_rt_word_hash"
+        };
+        let hash = self
+            .call(entry, &[slot_addr])?
+            .ok_or_else(|| BackendError::new("the word hash returns nothing"))?;
+        self.release(value)?;
+        Ok(hash)
+    }
+
+    /// Formats a `@Weak` property at `address` by reading its target, formatting the resulting
+    /// word with pending-error handling, and releasing the temporary target share.
+    fn weak_text_part(&mut self, address: Value) -> Result<Part, BackendError> {
+        let pointer = self.context.pointer;
+        let flags = MemFlagsData::trusted();
+        let storage = self.builder.ins().load(pointer, flags, address, 0);
+        let value = self
+            .call("prism_rt_weak_read_word", &[storage])?
+            .ok_or_else(|| BackendError::new("prism_rt_weak_read_word returns nothing"))?;
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            8,
+            3,
+        ));
+        let slot_addr = self.builder.ins().stack_addr(pointer, slot, 0);
+        self.builder.ins().store(flags, value, slot_addr, 0);
+        let entry = if self.pending {
+            "prism_rt_word_to_string_pending"
+        } else {
+            "prism_rt_word_to_string"
+        };
+        let text = self
+            .call(entry, &[slot_addr])?
+            .ok_or_else(|| BackendError::new("a word's text returns nothing"))?;
+        self.release(value)?;
+        Ok(Part::Owned(text))
     }
 
     /// The hash of the property of type `ty` at `address`, an `i32`, Kotlin's (D4).

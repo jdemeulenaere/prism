@@ -874,7 +874,7 @@ impl TypeChecker {
     }
 
     /// The source text of the place node `id`, a path of bindings and fields (`u.profile`).
-    fn place_text(&self, id: ExpressionId) -> Option<String> {
+    pub(super) fn place_text(&self, id: ExpressionId) -> Option<String> {
         match self.builder.kind(id) {
             ExpressionKind::Local(local) => Some(self.builder.body().locals[*local].name.clone()),
             ExpressionKind::TopLevelValue(value) => Some(value.name.clone()),
@@ -914,6 +914,14 @@ impl TypeChecker {
                 | ExpressionKind::Coerce { value: inner, .. } => *inner,
                 _ => break,
             };
+        }
+        // A `@Weak` local or class property read is not stable (`weak-references` D2).
+        if let Some(name) = self
+            .builder
+            .weak_read_spans
+            .get(&self.builder.span_of(current))
+        {
+            return Self::weak_smart_cast_help(name, None);
         }
         // A delegated local or class property read is a call of its delegate's `getValue` (D3 of
         // `property-delegation`).
@@ -994,7 +1002,14 @@ impl TypeChecker {
                     kind: CoercionKind::Unbox,
                     ..
                 } => break,
-                ExpressionKind::Call(_) => {
+                ExpressionKind::Call(_) | ExpressionKind::WeakRead { .. } => {
+                    if let Some(name) = self
+                        .builder
+                        .weak_read_spans
+                        .get(&self.builder.span_of(current))
+                    {
+                        return Some(Self::weak_smart_cast_help(name, Some(member)));
+                    }
                     if let Some(name) = self
                         .builder
                         .delegated_read_spans
@@ -1187,17 +1202,34 @@ impl TypeChecker {
         let Some(&target) = children.first() else {
             return;
         };
-        if !matches!(
-            self.errors.last(),
+        let field_name = match self.errors.last() {
             Some(TypeError::UnknownField {
+                field_name,
                 target_type: Type::Nullable(_),
                 help: None,
                 ..
-            })
-        ) {
-            return;
+            }) => field_name.clone(),
+            _ => return,
+        };
+        let mut unwrapped = target;
+        loop {
+            unwrapped = match self.builder.kind(unwrapped) {
+                ExpressionKind::Move { place: inner }
+                | ExpressionKind::Copy { place: inner }
+                | ExpressionKind::Share { place: inner }
+                | ExpressionKind::Coerce { value: inner, .. } => *inner,
+                _ => break,
+            };
         }
-        let explained = self.unnarrowed_help(target);
+        let explained = if let Some(name) = self
+            .builder
+            .weak_read_spans
+            .get(&self.builder.span_of(unwrapped))
+        {
+            Self::weak_smart_cast_help(name, Some(&field_name))
+        } else {
+            self.unnarrowed_help(target)
+        };
         if let Some(TypeError::UnknownField { help, .. }) = self.errors.last_mut() {
             *help = Some(explained);
         }

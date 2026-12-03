@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'route' on type 'NavController?'
+  --> main.prism:7:16
+    7 |         return nav.route
+      |                ^
+   = help: 'nav' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = nav ?: return') or use 'nav?.route'

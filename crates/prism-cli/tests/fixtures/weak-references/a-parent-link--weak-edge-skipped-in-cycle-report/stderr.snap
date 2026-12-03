@@ -1,0 +1,7 @@
+allocation check: allocations still live at exit: 3 (80 bytes)
+allocation check: objects still live at exit: 3
+  main::StrongA, created at main.prism:19:13: 1
+  main::StrongB, created at main.prism:20:13: 1
+  prism::WeakCell, made by the runtime: 1
+allocation check: reference cycles: 1
+  main::StrongA (main.prism:19:13) .b -> main::StrongB (main.prism:20:13) .a -> main::StrongA (main.prism:19:13)

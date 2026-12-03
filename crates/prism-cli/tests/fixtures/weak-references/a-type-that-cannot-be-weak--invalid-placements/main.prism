@@ -1,0 +1,42 @@
+// expect: E4029
+import /prism/core/lazy
+
+class Node
+
+@Weak
+fun badFun() {}
+
+@Weak
+val topLevel: Node? = null
+
+struct BadStruct(@Weak val f: Node?)
+
+interface BadInterface {
+    @Weak
+    val prop: Node?
+}
+
+abstract class BadAbstract {
+    @Weak
+    abstract val absProp: Node?
+}
+
+class BadMembers(@Weak plainParam: Node?) {
+    @Weak
+    @Weak
+    val dup: Node? = null
+
+    @Weak
+    val delegated: Node? by lazy { null }
+
+    @Weak
+    var custom: Node? = null
+        get() = field
+}
+
+fun badLocals() {
+    @Weak val d: Node? by lazy { null }
+    @Weak @Weak val dupLocal: Node? = null
+    val badType: @Weak Node? = null
+    val badExpr = @Weak { 1 }
+}

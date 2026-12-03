@@ -166,9 +166,10 @@ fn rvalue_effects(rvalue: &Rvalue, span: Span, effects: &mut Vec<PlaceEffect>) {
         }
         Rvalue::Borrow { place, .. } => use_place(place, UseKind::Borrowed, span, effects),
         // A share leaves its place initialized: it is a use, never a move (D3 of `classes`).
-        Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            use_place(place, UseKind::Used, span, effects)
-        }
+        Rvalue::Discriminant(place)
+        | Rvalue::Share(place)
+        | Rvalue::WeakMake(place)
+        | Rvalue::WeakRead(place) => use_place(place, UseKind::Used, span, effects),
         Rvalue::Aggregate(_, operands) => {
             for operand in operands {
                 operand_effects(operand, effects);

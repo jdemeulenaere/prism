@@ -79,6 +79,8 @@ pub fn rvalue_raises(body: &Body, types: &TypeTable, rvalue: &Rvalue) -> bool {
         Rvalue::Borrow { .. }
         | Rvalue::Discriminant(_)
         | Rvalue::Share(_)
+        | Rvalue::WeakMake(_)
+        | Rvalue::WeakRead(_)
         | Rvalue::Closure { .. }
         | Rvalue::TryResult
         | Rvalue::CaughtError

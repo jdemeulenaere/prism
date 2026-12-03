@@ -145,8 +145,8 @@ pub use string::{
     TEMPLATE_TEXT,
 };
 pub use weak::{
-    prism_rt_weak_make, prism_rt_weak_make_word, prism_rt_weak_read, prism_rt_weak_read_word,
-    weak_cell_descriptor, weak_table_len, WEAK_CELL_DESCRIPTOR_SYMBOL,
+    prism_rt_weak_equals, prism_rt_weak_make, prism_rt_weak_make_word, prism_rt_weak_read,
+    prism_rt_weak_read_word, weak_cell_descriptor, weak_table_len, WEAK_CELL_DESCRIPTOR_SYMBOL,
 };
 pub use word::{
     box_counts, double_descriptor, long_descriptor, prism_rt_box_double, prism_rt_box_long,

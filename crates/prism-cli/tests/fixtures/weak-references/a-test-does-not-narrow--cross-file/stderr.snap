@@ -1,0 +1,5 @@
+error[E4006]: unknown field 'name' on type 'Node?'
+  --> main.prism:6:16
+    6 |         return child.parent.name
+      |                ^
+   = help: 'child.parent' is a '@Weak' reference and is not smart cast, since its target may be gone by the next read; hold it in a 'val' ('val p = child.parent ?: return') or use 'child.parent?.name'

@@ -293,15 +293,15 @@ impl ClassDecl {
             .collect();
     }
 
-    /// Whether every primary constructor property of the class is a `val`: a data class of
-    /// values, on which `===` is rejected (D5 of `data-enum-sealed`).
+    /// Whether every primary constructor property of the class is a non-weak `val`: a data class
+    /// of values, on which `===` is rejected (D5 of `data-enum-sealed`, D2 of `weak-references`).
     pub fn has_only_val_properties(&self) -> bool {
         self.constructor.as_ref().is_none_or(|constructor| {
-            constructor
-                .params
-                .iter()
-                .filter_map(|parameter| parameter.property)
-                .all(|property| !property.is_var)
+            constructor.params.iter().all(|parameter| {
+                parameter
+                    .property
+                    .is_none_or(|property| !property.is_var && !parameter.is_weak())
+            })
         })
     }
 }

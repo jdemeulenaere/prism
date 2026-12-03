@@ -114,7 +114,7 @@ fn rewrite_class(class: &mut ClassDecl) {
             }
             let at = parameter.param.span;
             moved.push(ClassMember::Property(PropertyDecl {
-                annotations: Vec::new(),
+                annotations: std::mem::take(&mut parameter.param.annotations),
                 visibility: modifier.visibility,
                 modifiers: parameter.modifiers,
                 is_var: modifier.is_var,

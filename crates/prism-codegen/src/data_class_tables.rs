@@ -127,6 +127,9 @@ impl<M: Module> UnitContext<'_, M> {
             let Some(&index) = positions.get(name.as_str()) else {
                 return Ok(None);
             };
+            if self.file.types.is_weak_property(id, index) {
+                return Ok(None);
+            }
             let Some((kind, payload)) = self.table_kind(&fields[index].2.lowered_classes())? else {
                 return Ok(None);
             };

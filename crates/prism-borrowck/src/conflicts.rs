@@ -343,9 +343,10 @@ fn rvalue_events(
             access(events, place, kind, span);
         }
         // A share reads the place that holds the reference (D3 of `classes`).
-        Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            access(events, place, AccessKind::Read, span)
-        }
+        Rvalue::Discriminant(place)
+        | Rvalue::Share(place)
+        | Rvalue::WeakMake(place)
+        | Rvalue::WeakRead(place) => access(events, place, AccessKind::Read, span),
         Rvalue::Closure {
             body: closure,
             captures,

@@ -742,16 +742,32 @@ impl TypeChecker {
         kind: LocalKind,
         span: Span,
     ) -> Symbol {
+        self.bind_local_weak(name, ty, mutability, kind, false, span)
+    }
+
+    /// Adds a binding to the body being built, optionally marked `@Weak` (`weak-references` D2).
+    pub(super) fn bind_local_weak(
+        &mut self,
+        name: &str,
+        ty: Type,
+        mutability: Mutability,
+        kind: LocalKind,
+        is_weak: bool,
+        span: Span,
+    ) -> Symbol {
         let local = self.builder.add_local(Local {
             name: name.to_string(),
             ty: ty.clone(),
             mutable: mutability == Mutability::Var,
             is_cell: false,
+            is_weak,
             kind,
             is_inline_parameter: false,
             span,
         });
-        Symbol::variable(name, ty, mutability, span).with_local(local)
+        Symbol::variable(name, ty, mutability, span)
+            .with_local(local)
+            .with_weak(is_weak)
     }
 
     /// Defines `symbol` in the current scope, reporting a duplicate (`E4010`).
@@ -881,6 +897,17 @@ impl TypeChecker {
                 delegated: Some(delegated_index),
                 ..
             } => self.emit_delegated_local_read(*delegated_index, span),
+            SymbolKind::Variable {
+                ty,
+                local: Some(local),
+                is_weak: true,
+                ..
+            } => {
+                self.builder.use_local(*local, span);
+                let storage = self.add(ExpressionKind::Local(*local), ty.clone(), span);
+                self.builder.weak_read_spans.insert(span, name.to_string());
+                self.add(ExpressionKind::WeakRead { storage }, ty.clone(), span)
+            }
             SymbolKind::Variable {
                 ty,
                 local: Some(local),

@@ -1768,6 +1768,13 @@ impl TypeChecker {
                     .class_property(id, member)
                     .is_some_and(|property| property.is_delegated)
         );
+        let is_weak_property = matches!(
+            &reached,
+            Type::Class { id, .. }
+                if self
+                    .class_property(id, member)
+                    .is_some_and(|property| property.is_weak)
+        );
         let field_or_variant = match &reached {
             // A hidden field leaves the name to properties (D5 of `field-visibility`).
             Type::Struct { id, .. } => self.visible_field_index(id, member).is_some(),
@@ -1886,6 +1893,7 @@ impl TypeChecker {
                 base
             }
         };
+        let weak_base_text = is_weak_property.then(|| self.place_text(base)).flatten();
         let receiver = self.accessor_receiver(&extension, base);
         // The getter takes no argument, no type argument and no context, so the call's
         // written parts are empty.
@@ -1901,6 +1909,14 @@ impl TypeChecker {
         };
         let read = self.call_extension(call, &extension, &reached, receiver, span);
         self.builder.property_read_spans.insert(span);
+        if is_weak_property {
+            let shown = member.strip_suffix("@capture").unwrap_or(member);
+            let display = match weak_base_text {
+                Some(base) if base != super::THIS => format!("{}.{}", base, shown),
+                _ => shown.to_string(),
+            };
+            self.builder.weak_read_spans.insert(span, display);
+        }
         if is_delegated_property {
             let shown = member.strip_suffix("@capture").unwrap_or(member);
             self.builder

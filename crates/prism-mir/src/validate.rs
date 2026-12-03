@@ -1408,6 +1408,21 @@ impl Validator<'_> {
                 }
                 self.expect(found, ty, &what);
             }
+            Rvalue::WeakMake(place) | Rvalue::WeakRead(place) => {
+                let found = self.place_type(place, at);
+                if let Some(found) = &found {
+                    if !matches!(
+                        found,
+                        Type::Nullable(inner) if matches!(inner.as_ref(), Type::Rc(_) | Type::Any)
+                    ) {
+                        self.report(format!(
+                            "{} weak operation on {}, expected nullable object or word",
+                            at, found
+                        ));
+                    }
+                }
+                self.expect(found, ty, &what);
+            }
             Rvalue::Aggregate(kind, operands) => {
                 // Fields have their declared types with the type arguments substituted.
                 let fields = match kind {
@@ -1873,9 +1888,11 @@ fn used_by_rvalue(rvalue: &Rvalue, used: &mut Vec<LocalId>) {
             used_by_operand(left, used);
             used_by_operand(right, used);
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            used_by_place(place, used)
-        }
+        Rvalue::Borrow { place, .. }
+        | Rvalue::Discriminant(place)
+        | Rvalue::Share(place)
+        | Rvalue::WeakMake(place)
+        | Rvalue::WeakRead(place) => used_by_place(place, used),
         Rvalue::Aggregate(_, operands) => {
             for operand in operands {
                 used_by_operand(operand, used);

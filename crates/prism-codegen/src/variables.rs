@@ -302,6 +302,8 @@ fn rvalue_reads(rvalue: &Rvalue, read: &mut impl FnMut(LocalId)) {
         Rvalue::Borrow { place, .. }
         | Rvalue::Discriminant(place)
         | Rvalue::Share(place)
+        | Rvalue::WeakMake(place)
+        | Rvalue::WeakRead(place)
         | Rvalue::ErrorMatches(place, _)
         | Rvalue::ErrorIsFatal(place)
         | Rvalue::TakeNullable(place) => place_reads(place, read),

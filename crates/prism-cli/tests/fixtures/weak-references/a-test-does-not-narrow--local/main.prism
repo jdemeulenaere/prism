@@ -1,0 +1,10 @@
+// expect: E4006
+class NavController(val route: String)
+
+fun bad(navController: NavController): String {
+    @Weak val nav = navController
+    if (nav != null) {
+        return nav.route
+    }
+    return ""
+}

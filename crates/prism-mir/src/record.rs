@@ -276,6 +276,8 @@ pub fn mentioned_ids(body: &Body, ids: &mut Vec<NominalId>) {
                 Rvalue::Borrow { .. }
                 | Rvalue::Discriminant(_)
                 | Rvalue::Share(_)
+                | Rvalue::WeakMake(_)
+                | Rvalue::WeakRead(_)
                 | Rvalue::Closure { .. }
                 | Rvalue::Template(_)
                 | Rvalue::TryResult

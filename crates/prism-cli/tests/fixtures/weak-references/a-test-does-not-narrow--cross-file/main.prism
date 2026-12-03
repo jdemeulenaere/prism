@@ -1,0 +1,9 @@
+// expect: E4006
+import model
+
+fun bad(child: Node): String {
+    if (child.parent != null) {
+        return child.parent.name
+    }
+    return ""
+}

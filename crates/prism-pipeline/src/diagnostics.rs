@@ -629,7 +629,7 @@ pub fn format_type_error(path: &Path, source: Option<&str>, err: &TypeError) -> 
         }
         TypeError::UnresolvedAnnotation { .. } => {
             out.push_str(&format!(
-                "   = help: the annotations are '@Composable' and, accepted and ignored, {} and the '@Jvm...' family\n",
+                "   = help: the annotations are '@Composable', '@Weak' and, accepted and ignored, {} and the '@Jvm...' family\n",
                 prism_ast::IGNORED_ANNOTATIONS
                     .iter()
                     .map(|name| format!("'@{}'", name))

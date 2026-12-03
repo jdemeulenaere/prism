@@ -104,6 +104,7 @@ struct Capture {
     property: String,
     ty: Type,
     is_var: bool,
+    is_weak: bool,
     /// The receiver's position among those in scope, for a captured receiver.
     receiver: Option<usize>,
     /// Whether a member or an initializer reads it, which makes it a property; otherwise only
@@ -710,11 +711,13 @@ impl TypeChecker {
                         ty,
                         mutability,
                         delegated,
+                        is_weak,
                         ..
                     }) = checker.env.lookup(name).map(|symbol| &symbol.kind)
                     else {
                         return None;
                     };
+                    let is_weak = *is_weak;
                     if let Some(delegated_index) = *delegated {
                         if let Some(dl) = checker
                             .builder
@@ -739,6 +742,7 @@ impl TypeChecker {
                                     property: property.clone(),
                                     ty,
                                     is_var: false,
+                                    is_weak: false,
                                     receiver: None,
                                     stored: false,
                                     delegated: None,
@@ -775,6 +779,7 @@ impl TypeChecker {
                                 property: delegate_prop,
                                 ty: delegate_ty,
                                 is_var: false,
+                                is_weak: false,
                                 receiver: None,
                                 stored: true,
                                 delegated: Some(CapturedDelegated {
@@ -804,6 +809,7 @@ impl TypeChecker {
                         property: property.clone(),
                         ty,
                         is_var: *mutability == Mutability::Var,
+                        is_weak,
                         receiver: None,
                         stored: !in_supertype_arguments,
                         delegated: None,
@@ -839,6 +845,7 @@ impl TypeChecker {
                                 property: property.clone(),
                                 ty: enclosing_info.property_ty.clone(),
                                 is_var: false,
+                                is_weak: false,
                                 receiver: None,
                                 stored: false,
                                 delegated: None,
@@ -855,6 +862,7 @@ impl TypeChecker {
                             property: delegate_prop,
                             ty: enclosing_info.delegate_ty.clone(),
                             is_var: false,
+                            is_weak: false,
                             receiver: None,
                             stored: true,
                             delegated: Some(CapturedDelegated {
@@ -865,7 +873,7 @@ impl TypeChecker {
                         });
                         return None;
                     }
-                    if let Some(ty) = checker.enclosing_capture_type(name) {
+                    if let Some((ty, is_weak)) = checker.enclosing_capture_type(name) {
                         let property = name.clone();
                         captures.push(Capture {
                             source: name.clone(),
@@ -874,6 +882,7 @@ impl TypeChecker {
                             property,
                             ty,
                             is_var: false,
+                            is_weak,
                             receiver: None,
                             stored: !in_supertype_arguments,
                             delegated: None,
@@ -919,6 +928,7 @@ impl TypeChecker {
                     property: format!("{}{}", OUTER_PREFIX, position),
                     ty,
                     is_var: false,
+                    is_weak: false,
                     receiver: Some(position),
                     stored: !in_supertype_arguments,
                     delegated: None,
@@ -990,6 +1000,7 @@ impl TypeChecker {
                 ty,
                 true,
                 false,
+                false,
                 value.span,
             ));
             sources.push(CaptureSource::Function);
@@ -1004,6 +1015,7 @@ impl TypeChecker {
                 ty,
                 capture.stored,
                 capture.is_var,
+                capture.is_weak,
                 capture.span,
             ));
             sources.push(if capture.source_is_delegated_local {
@@ -1164,6 +1176,7 @@ impl TypeChecker {
                         default_getter: false,
                         default_setter: false,
                         is_delegated: true,
+                        is_weak: false,
                         getter: Some(getter),
                         setter,
                         span: capture.span,
@@ -1530,14 +1543,15 @@ impl TypeChecker {
     /// The type of the capture property `name` of the innermost receiver in scope, when that
     /// receiver is an object expression's object that has it: what an object expression nested
     /// in that object's body captures again by value.
-    fn enclosing_capture_type(&self, name: &str) -> Option<Type> {
+    fn enclosing_capture_type(&self, name: &str) -> Option<(Type, bool)> {
         let Some(Type::Class { id, .. }) = self.receiver_types().next() else {
             return None;
         };
         if !self.object_ids.contains(id) {
             return None;
         }
-        self.class_property(id, name)?.ty.clone()
+        let property = self.class_property(id, name)?;
+        Some((property.ty.clone()?, property.is_weak))
     }
 
     /// The delegated-capture metadata of `name` (`<orig>@capture`) on the innermost enclosing
@@ -2028,8 +2042,17 @@ fn capture_parameter(
     ty: prism_ast::Type,
     stored: bool,
     is_var: bool,
+    is_weak: bool,
     span: Span,
 ) -> ConstructorParam {
+    let annotations = if stored && is_weak {
+        vec![prism_ast::Annotation::named(
+            prism_ast::WEAK_ANNOTATION,
+            span,
+        )]
+    } else {
+        Vec::new()
+    };
     ConstructorParam {
         property: stored.then_some(PropertyModifier {
             is_var,
@@ -2037,7 +2060,7 @@ fn capture_parameter(
         }),
         modifiers: Modifiers::default(),
         param: Param {
-            annotations: Vec::new(),
+            annotations,
             name: name.to_string(),
             ty,
             inline_modifier: prism_ast::InlineModifier::None,

@@ -188,6 +188,8 @@ impl Instance<'_> {
                     Rvalue::Share(self.place(place))
                 }
             }
+            Rvalue::WeakMake(place) => Rvalue::WeakMake(self.place(place)),
+            Rvalue::WeakRead(place) => Rvalue::WeakRead(self.place(place)),
             Rvalue::Aggregate(kind, operands) => Rvalue::Aggregate(
                 match kind {
                     AggregateKind::Struct { id, arguments } => AggregateKind::Struct {
@@ -667,9 +669,11 @@ fn rvalue_uses_nothing(rvalue: &Rvalue, body: &Body, types: &TypeTable) -> bool 
         Rvalue::Binary(_, left, right) | Rvalue::Bits(_, left, right) => {
             operand_is_nothing(left, body, types) || operand_is_nothing(right, body, types)
         }
-        Rvalue::Borrow { place, .. } | Rvalue::Discriminant(place) | Rvalue::Share(place) => {
-            place_is_nothing(place, body, types)
-        }
+        Rvalue::Borrow { place, .. }
+        | Rvalue::Discriminant(place)
+        | Rvalue::Share(place)
+        | Rvalue::WeakMake(place)
+        | Rvalue::WeakRead(place) => place_is_nothing(place, body, types),
         Rvalue::Aggregate(_, operands) => operands
             .iter()
             .any(|op| operand_is_nothing(op, body, types)),

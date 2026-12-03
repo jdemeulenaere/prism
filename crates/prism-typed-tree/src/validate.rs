@@ -622,6 +622,15 @@ impl Validator<'_> {
                     ));
                 }
             }
+            ExpressionKind::WeakMake { value } => {
+                self.expression(*value);
+                self.expect_type(*value, &ty, "weak reference value");
+            }
+            ExpressionKind::WeakRead { storage } => {
+                self.expression(*storage);
+                self.expect_place(*storage, "weak reference storage");
+                self.expect_type(*storage, &ty, "weak reference storage");
+            }
             ExpressionKind::Temporary { value } => {
                 self.expression(*value);
                 self.expect_type(*value, &ty, "temporary value");
@@ -2178,6 +2187,7 @@ mod tests {
             ty: Type::Int.nullable(),
             mutable: false,
             is_cell: false,
+            is_weak: false,
             kind: LocalKind::Let,
             is_inline_parameter: false,
             span: Span::dummy(),
@@ -2831,6 +2841,7 @@ mod tests {
             ty: n_type,
             mutable: false,
             is_cell: false,
+            is_weak: false,
             kind: LocalKind::PatternBinding,
             is_inline_parameter: false,
             span: Span::dummy(),

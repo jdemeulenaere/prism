@@ -99,6 +99,28 @@ impl Builder<'_> {
                 let destination = self.destination_or_temporary(destination, &ty, span);
                 self.share_into(destination, place, span);
             }
+            ExpressionKind::WeakMake { value } => {
+                let value = *value;
+                let destination = self.destination_or_temporary(destination, &ty, span);
+                if matches!(
+                    self.expression(value).kind,
+                    ExpressionKind::Literal(prism_ast::Literal::Null)
+                ) {
+                    self.assign(
+                        destination,
+                        Rvalue::Use(Operand::Constant(Constant::Null(ty))),
+                        span,
+                    );
+                } else {
+                    let place = self.place(value);
+                    self.assign(destination, Rvalue::WeakMake(place), span);
+                }
+            }
+            ExpressionKind::WeakRead { storage } => {
+                let place = self.place(*storage);
+                let destination = self.destination_or_temporary(destination, &ty, span);
+                self.assign(destination, Rvalue::WeakRead(place), span);
+            }
             ExpressionKind::Borrow {
                 mutable,
                 origin,
@@ -738,6 +760,8 @@ impl Builder<'_> {
             | ExpressionKind::Move { place: value }
             | ExpressionKind::Copy { place: value }
             | ExpressionKind::Share { place: value }
+            | ExpressionKind::WeakMake { value }
+            | ExpressionKind::WeakRead { storage: value }
             | ExpressionKind::Borrow { place: value, .. }
             | ExpressionKind::SafeNavigation { chain: value, .. }
             | ExpressionKind::Coerce { value, .. }

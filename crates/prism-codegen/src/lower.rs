@@ -2716,6 +2716,101 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
         Ok(Lowered::Scalar(shared))
     }
 
+    /// Lowers `Rvalue::WeakMake(place)`: creates or retains the weak cell for the nullable class
+    /// or interface value at `place` (`weak-references` D1).
+    fn weak_make(&mut self, place: &Place) -> Result<Lowered, BackendError> {
+        let place_type = place.ty(self.body, self.types());
+        let value = self.read_place(place)?.scalar()?;
+        let entry = if place_type.is_word() {
+            "prism_rt_weak_make_word"
+        } else {
+            "prism_rt_weak_make"
+        };
+        let cell = self.call_runtime(entry, &[value])?[0];
+        Ok(Lowered::Scalar(cell))
+    }
+
+    /// Lowers `Rvalue::WeakRead(place)`: inline fast path reading a weak cell and retaining its
+    /// live target (`weak-references` D1, D7: <= 12 instructions on aarch64), falling back to the
+    /// runtime entry when the body has reached its in-line join budget.
+    fn weak_read(&mut self, place: &Place) -> Result<Lowered, BackendError> {
+        let place_type = place.ty(self.body, self.types());
+        let storage = self.read_place(place)?.scalar()?;
+        let pointer = self.pointer();
+        let flags = MemFlagsData::trusted();
+        if place_type.is_word() {
+            if !self.take_in_line_join() {
+                let value = self.call_runtime("prism_rt_weak_read_word", &[storage])?[0];
+                return Ok(Lowered::Scalar(value));
+            }
+            let zero = self.builder.ins().iconst(pointer, 0);
+            let check_cell = self.builder.create_block();
+            let deref_cell = self.builder.create_block();
+            let retain_target = self.builder.create_block();
+            let done = self.builder.create_block();
+            self.builder.append_block_param(retain_target, pointer);
+            self.builder.append_block_param(done, pointer);
+            let reference = crate::word::is_reference(&mut self.builder, storage);
+            self.builder
+                .ins()
+                .brif(reference, check_cell, &[], done, &[storage.into()]);
+            self.builder.seal_block(check_cell);
+            self.builder.switch_to_block(check_cell);
+            let descriptor = self.builder.ins().load(pointer, flags, storage, -8);
+            let weak_sym = self
+                .context
+                .runtime_data(prism_runtime::WEAK_CELL_DESCRIPTOR_SYMBOL)?;
+            let weak_desc = self.data(weak_sym);
+            let is_cell = self.builder.ins().icmp(IntCC::Equal, descriptor, weak_desc);
+            self.builder
+                .ins()
+                .brif(is_cell, deref_cell, &[], retain_target, &[storage.into()]);
+            self.builder.seal_block(deref_cell);
+            self.builder.switch_to_block(deref_cell);
+            let target = self.builder.ins().load(pointer, flags, storage, 0);
+            self.builder.ins().brif(
+                target,
+                retain_target,
+                &[target.into()],
+                done,
+                &[zero.into()],
+            );
+            self.builder.seal_block(retain_target);
+            self.builder.switch_to_block(retain_target);
+            let live = self.builder.block_params(retain_target)[0];
+            crate::glue::retain_share(&mut self.builder, live);
+            self.builder.ins().jump(done, &[live.into()]);
+            self.builder.seal_block(done);
+            self.builder.switch_to_block(done);
+            return Ok(Lowered::Scalar(self.builder.block_params(done)[0]));
+        }
+        if !self.take_in_line_join() {
+            let value = self.call_runtime("prism_rt_weak_read", &[storage])?[0];
+            return Ok(Lowered::Scalar(value));
+        }
+        let zero = self.builder.ins().iconst(pointer, 0);
+        let check_target = self.builder.create_block();
+        let retain = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.append_block_param(done, pointer);
+        self.builder
+            .ins()
+            .brif(storage, check_target, &[], done, &[zero.into()]);
+        self.builder.seal_block(check_target);
+        self.builder.switch_to_block(check_target);
+        let target = self.builder.ins().load(pointer, flags, storage, 0);
+        self.builder
+            .ins()
+            .brif(target, retain, &[], done, &[zero.into()]);
+        self.builder.seal_block(retain);
+        self.builder.switch_to_block(retain);
+        crate::glue::retain_share(&mut self.builder, target);
+        self.builder.ins().jump(done, &[target.into()]);
+        self.builder.seal_block(done);
+        self.builder.switch_to_block(done);
+        Ok(Lowered::Scalar(self.builder.block_params(done)[0]))
+    }
+
     /// Takes a promoting share of the non-null function value `shared` (D3, D11 of
     /// `shared-function-values`): tests `FRAME_BIT | PART_FLAG` in one bitmask so sharing an
     /// ordinary heap or static closure increments its count word with zero calls, and calls
@@ -2915,6 +3010,8 @@ impl<'a, 'm, M: Module> BodyLowering<'a, 'm, M> {
                         .is_some_and(|local| self.counts.is_callee_hold(local));
                 self.share_with(place, promote)
             }
+            Rvalue::WeakMake(place) => self.weak_make(place),
+            Rvalue::WeakRead(place) => self.weak_read(place),
             Rvalue::Binary(operator, left, right) => {
                 let ty = self
                     .operand_type(left)
@@ -5613,6 +5710,8 @@ fn scan_runs(
                             Rvalue::Borrow { place, .. }
                             | Rvalue::Discriminant(place)
                             | Rvalue::Share(place)
+                            | Rvalue::WeakMake(place)
+                            | Rvalue::WeakRead(place)
                             | Rvalue::ErrorMatches(place, _)
                             | Rvalue::ErrorIsFatal(place)
                             | Rvalue::TakeNullable(place) => scan.mention_place(place, run, step),

@@ -1,0 +1,6 @@
+public class Node(public val name: String, @Weak public var parent: Node?)
+
+public open class Base {
+    @Weak
+    public open var link: Node? = null
+}

@@ -355,6 +355,8 @@ impl BodyChecker<'_> {
             Rvalue::Borrow { place, .. }
             | Rvalue::Discriminant(place)
             | Rvalue::Share(place)
+            | Rvalue::WeakMake(place)
+            | Rvalue::WeakRead(place)
             | Rvalue::ErrorMatches(place, _)
             | Rvalue::ErrorIsFatal(place)
             | Rvalue::TakeNullable(place) => self.place(place),
